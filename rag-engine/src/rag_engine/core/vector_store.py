@@ -28,6 +28,7 @@ from qdrant_client.models import (
     Filter,
     MatchValue,
     PointStruct,
+    Range,
     VectorParams,
 )
 
@@ -170,6 +171,32 @@ class QdrantStorage:
             collection_name=self.collection,
             points_selector=flt,
         )
+        return existing.count
+
+    def delete_stale_chunks(self, source: str, from_index: int) -> int:
+        """Remove points whose chunk_index >= from_index for ``source``.
+
+        Re-ingesting a document that shrank (fewer chunks than before)
+        must not leave the old, higher-index points retrievable forever
+        (gap G-013). Qdrant upsert only replaces ids that are re-written;
+        stale ids beyond the new chunk count survive unless deleted.
+        """
+        flt = Filter(
+            must=[
+                FieldCondition(key="source", match=MatchValue(value=source)),
+                FieldCondition(key="chunk_index", range=Range(gte=from_index)),
+            ]
+        )
+        existing = self.client.count(
+            collection_name=self.collection,
+            count_filter=flt,
+            exact=True,
+        )
+        if existing.count:
+            self.client.delete(
+                collection_name=self.collection,
+                points_selector=flt,
+            )
         return existing.count
 
     # ------------------------------------------------------------------
