@@ -191,6 +191,7 @@ def test_openai_generation_contract(monkeypatch):
 
 
 def test_claude_generation_contract(monkeypatch):
+    pytest.importorskip("anthropic")  # optional llm-providers extra
     calls = []
 
     class FakeMessages:
