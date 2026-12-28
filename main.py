@@ -106,6 +106,23 @@ def _install_security_middleware(app: FastAPI) -> None:
         return
 
     @app.middleware("http")
+    async def body_size_middleware(request: Request, call_next):
+        """Reject oversized request bodies before buffering them (S-04)."""
+        from rag_engine.config import get_settings
+
+        max_bytes = int(
+            get_settings().max_upload_size_mb * 1024 * 1024 * 2
+        )  # 2x upload cap: JSON overhead allowance
+        content_length = request.headers.get("Content-Length")
+        if content_length and content_length.isdigit():
+            if int(content_length) > max_bytes:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": "request body too large"},
+                )
+        return await call_next(request)
+
+    @app.middleware("http")
     async def rate_limit_middleware(request: Request, call_next):
         client_ip = (
             request.headers.get("X-Forwarded-For", "").split(",")[0].strip()

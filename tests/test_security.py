@@ -227,3 +227,24 @@ def test_fake_pdf_rejected(client, tmp_path, monkeypatch):
 
     with pytest.raises(Exception):
         save_upload(b"plain text pretending" + b" " * 100, "fake.pdf", uploads)
+
+
+def test_oversize_request_body_rejected(client, monkeypatch):
+    """S-04: huge JSON payloads are refused before buffering."""
+    monkeypatch.setenv("MAX_UPLOAD_SIZE_MB", "0.001")
+    import importlib
+    import main
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    fresh = FastAPI()
+    main._install_security_middleware(fresh)
+
+    @fresh.post("/echo")
+    async def echo(payload: dict):
+        return {"ok": True}
+
+    capped = TestClient(fresh)
+    big = {"blob": "x" * (4 * 1024 * 1024)}
+    response = capped.post("/echo", json=big)
+    assert response.status_code == 413
