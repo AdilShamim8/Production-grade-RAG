@@ -1,147 +1,145 @@
+"""RAG pipeline orchestrator (the real chain).
+
+Replaces the previous file, which was an accidental byte-for-byte copy of
+``vector_store.py`` (gap G-001): there was no chain, and both API routes
+imported classes that did not exist. This module is the single place that
+composes loading → embedding → indexing, and retrieval → generation.
+"""
+
+from __future__ import annotations
+
 import time
-from typing import Optional
+from typing import Any
 
-from langchain_qdrant import QdrantVectorStore
-from langchain_openai import OpenAIEmbeddings
-from langchain_core.documents import Document
-from qdrant_client import QdrantClient
-from qdrant_client.http.exceptions import UnexpectedResponse
+from rag_engine.core.document_loader import (
+    Chunk,
+    DocumentLoadError,
+    compute_hash,
+    load_document_chunks,
+)
+from rag_engine.core.embeddings import embed_texts
+from rag_engine.core.generation import (
+    context_prompt,
+    generate_answer_with_mode,
+)
+from rag_engine.core.retrieval import search_contexts
+from rag_engine.core.vector_store import QdrantStorage, get_qdrant_storage, point_id
+from rag_engine.models.schemas import (
+    QueryRequest,
+    QueryResponse,
+    RAGUpsertResult,
+    SourceDocument,
+)
 
-from rag_engine.config import settings
-from rag_engine.utils.logger import get_logger
 
-logger = get_logger(__name__)
+def render_payloads(
+    chunks: list[Chunk], source_id: str, content_hash: str | None = None
+) -> list[dict[str, Any]]:
+    """Point payloads with full provenance (source, page, chunk index)."""
+    payloads: list[dict[str, Any]] = []
+    for chunk in chunks:
+        payload: dict[str, Any] = {
+            "source": source_id,
+            "text": chunk.text,
+            "page": chunk.page,
+            "chunk_index": chunk.index,
+        }
+        if content_hash:
+            payload["content_hash"] = content_hash
+        payloads.append(payload)
+    return payloads
 
 
-class VectorStoreError(Exception):
-    """Raised when vector store operations fail."""
-    pass
+class RAGChain:
+    """Composable pipeline used by both the packaged API and the root app."""
 
+    def __init__(self, storage: QdrantStorage | None = None):
+        self.storage = storage or get_qdrant_storage()
 
-class VectorStoreManager:
-    """
-    Manages Qdrant vector store lifecycle.
+    # ------------------------------------------------------------------
+    # Ingestion
+    # ------------------------------------------------------------------
 
-    Design decisions:
-    - Lazy initialization: don't connect until first use
-    - Health check method: used by /health endpoint
-    - Explicit error wrapping: never leak Qdrant internals to API layer
-    """
+    def ingest_chunks(
+        self,
+        chunks: list[Chunk],
+        source_id: str,
+        content_hash: str | None = None,
+    ) -> RAGUpsertResult:
+        if not chunks:
+            raise DocumentLoadError("No chunks to ingest")
+        vectors = embed_texts([c.text for c in chunks])
+        if len(vectors) != len(chunks):  # defensive
+            raise RuntimeError("embedding count mismatch")
+        ids = [point_id(source_id, c.index) for c in chunks]
+        payloads = render_payloads(chunks, source_id, content_hash)
+        self.storage.upsert(ids, vectors, payloads)
+        return RAGUpsertResult(ingested=len(chunks), source_id=source_id)
 
-    def __init__(self):
-        self._client: Optional[QdrantClient] = None
-        self._vector_store: Optional[QdrantVectorStore] = None
-        self._embeddings = OpenAIEmbeddings(
-            model=settings.embedding_model,
-            openai_api_key=settings.openai_api_key,
+    def ingest_document(
+        self, path: str, source_id: str | None = None
+    ) -> RAGUpsertResult:
+        from pathlib import Path
+
+        p = Path(path)
+        source_id = source_id or p.name
+        content_hash = compute_hash(p.read_bytes())
+        chunks = load_document_chunks(p)
+        return self.ingest_chunks(chunks, source_id, content_hash)
+
+    # Kept for API-route compatibility with the original signature.
+    def ingest_pdf(self, pdf_path: str, source_id: str | None = None) -> RAGUpsertResult:
+        return self.ingest_document(pdf_path, source_id)
+
+    # ------------------------------------------------------------------
+    # Query
+    # ------------------------------------------------------------------
+
+    def query(self, request: QueryRequest) -> QueryResponse:
+        started = time.perf_counter()
+        found = search_contexts(
+            request.question,
+            int(request.top_k),
+            source_hint=request.source_hint,
+            storage=self.storage,
+        )
+        contexts = found.get("contexts", [])
+        records = found.get("records", [])
+        record_by_text = {str(r.get("text", "")): r for r in records}
+
+        sources = []
+        for text in contexts:
+            record = record_by_text.get(text, {})
+            sources.append(
+                SourceDocument(
+                    content=text,
+                    source=str(record.get("source", "")),
+                    page=record.get("page"),
+                    score=float(record.get("score") or 0.0),
+                    chunk_index=record.get("chunk_index"),
+                )
+            )
+
+        answer_result = generate_answer_with_mode(
+            context_prompt(request.question, contexts)
+        )
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        return QueryResponse(
+            answer=answer_result.answer,
+            sources=sources,
+            num_contexts=len(contexts),
+            mode=answer_result.mode,
+            degraded_reason=answer_result.degraded_reason,
+            query_time_ms=round(elapsed_ms, 2),
         )
 
-    @property
-    def client(self) -> QdrantClient:
-        if self._client is None:
-            try:
-                self._client = QdrantClient(
-                    url=settings.qdrant_url,
-                    api_key=settings.qdrant_api_key,
-                    timeout=10,
-                )
-                logger.info(f"Connected to Qdrant at {settings.qdrant_url}")
-            except Exception as e:
-                raise VectorStoreError(f"Failed to connect to Qdrant: {e}")
-        return self._client
 
-    @property
-    def store(self) -> QdrantVectorStore:
-        if self._vector_store is None:
-            self._vector_store = QdrantVectorStore(
-                client=self.client,
-                collection_name=settings.qdrant_collection_name,
-                embedding=self._embeddings,
-            )
-        return self._vector_store
-
-    def health_check(self) -> dict:
-        """Check Qdrant connectivity and collection status."""
-        try:
-            collections = self.client.get_collections()
-            collection_names = [c.name for c in collections.collections]
-
-            doc_count = 0
-            if settings.qdrant_collection_name in collection_names:
-                info = self.client.get_collection(
-                    settings.qdrant_collection_name
-                )
-                doc_count = info.points_count or 0
-
-            return {
-                "connected": True,
-                "documents_indexed": doc_count,
-                "collection_exists": (
-                    settings.qdrant_collection_name in collection_names
-                ),
-            }
-        except Exception as e:
-            logger.error(f"Qdrant health check failed: {e}")
-            return {"connected": False, "error": str(e)}
-
-    def index_documents(
-        self, chunks: list[Document]
-    ) -> tuple[list[str], float]:
-        """
-        Index document chunks into Qdrant.
-
-        Returns:
-            Tuple of (document_ids, indexing_time_ms)
-        """
-        start = time.perf_counter()
-
-        try:
-            ids = self.store.add_documents(chunks)
-            elapsed_ms = (time.perf_counter() - start) * 1000
-            logger.info(
-                f"Indexed {len(chunks)} chunks in {elapsed_ms:.1f}ms"
-            )
-            return ids, elapsed_ms
-        except Exception as e:
-            logger.error(f"Indexing failed: {e}")
-            raise VectorStoreError(f"Failed to index documents: {e}")
-
-    def search(
-        self,
-        query: str,
-        top_k: int = settings.retrieval_top_k,
-        score_threshold: float = settings.similarity_threshold,
-    ) -> list[tuple[Document, float]]:
-        """
-        Search for similar documents with scores.
-
-        Returns:
-            List of (document, similarity_score) tuples
-        """
-        start = time.perf_counter()
-
-        try:
-            results = self.store.similarity_search_with_score(
-                query, k=top_k
-            )
-
-            # Filter by threshold
-            filtered = [
-                (doc, score) for doc, score in results
-                if score >= score_threshold
-            ]
-
-            elapsed_ms = (time.perf_counter() - start) * 1000
-            logger.info(
-                f"Search returned {len(filtered)}/{len(results)} results "
-                f"(threshold={score_threshold}) in {elapsed_ms:.1f}ms"
-            )
-
-            return filtered
-        except Exception as e:
-            logger.error(f"Search failed: {e}")
-            raise VectorStoreError(f"Search failed: {e}")
+# Singleton for route handlers that want the default chain.
+rag_chain = None
 
 
-# Singleton
-vector_store_manager = VectorStoreManager()
+def get_rag_chain() -> RAGChain:
+    global rag_chain
+    if rag_chain is None:
+        rag_chain = RAGChain()
+    return rag_chain
