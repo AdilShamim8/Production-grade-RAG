@@ -23,7 +23,9 @@ def client():
 
 @pytest.fixture()
 def sample_doc(tmp_path):
-    doc = tmp_path / "handbook.txt"
+    uploads = tmp_path / "uploads"
+    uploads.mkdir(parents=True, exist_ok=True)
+    doc = uploads / "handbook.txt"
     doc.write_text(
         "The quarterly budget is 42 million dollars. "
         "The fiscal year ends in December. "
@@ -64,16 +66,28 @@ def test_ingest_then_query_roundtrip(client, sample_doc):
     assert data["query_time_ms"] >= 0
 
 
-def test_ingest_missing_file_is_404(client):
+def test_ingest_missing_file_is_404(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("UPLOADS_DIR", str(tmp_path / "uploads"))
     r = client.post(
         "/api/v1/documents/ingest",
-        json={"pdf_path": "/nonexistent/file.pdf"},
+        json={"pdf_path": str(tmp_path / "uploads" / "missing.pdf")},
     )
     assert r.status_code == 404
 
 
+def test_ingest_rejects_path_traversal(client):
+    r = client.post(
+        "/api/v1/documents/ingest",
+        json={"pdf_path": "../../etc/passwd"},
+    )
+    assert r.status_code == 400
+    assert "escapes" in r.json()["detail"]
+
+
 def test_ingest_unsupported_format_is_400(client, tmp_path):
-    doc = tmp_path / "data.csv"
+    uploads = tmp_path / "uploads"
+    uploads.mkdir(parents=True, exist_ok=True)
+    doc = uploads / "data.csv"
     doc.write_text("a,b", encoding="utf-8")
     r = client.post(
         "/api/v1/documents/ingest",
@@ -85,3 +99,31 @@ def test_ingest_unsupported_format_is_400(client, tmp_path):
 def test_query_validation_rejects_empty_question(client):
     r = client.post("/api/v1/query", json={"question": ""})
     assert r.status_code == 422
+
+
+def test_duplicate_reingest_is_skipped(client, sample_doc):
+    first = client.post(
+        "/api/v1/documents/ingest", json={"pdf_path": str(sample_doc)}
+    ).json()
+    second = client.post(
+        "/api/v1/documents/ingest", json={"pdf_path": str(sample_doc)}
+    ).json()
+    assert first["duplicate"] is False
+    assert second["duplicate"] is True
+
+
+def test_delete_document_excludes_from_retrieval(client, sample_doc):
+    client.post("/api/v1/documents/ingest", json={"pdf_path": str(sample_doc)})
+    listing = client.get("/api/v1/documents").json()["documents"]
+    assert any(d["source_id"] == sample_doc.name for d in listing)
+
+    deleted = client.delete(f"/api/v1/documents/{sample_doc.name}")
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] >= 1
+
+    assert client.get(f"/api/v1/documents/{sample_doc.name}").status_code == 404
+    q = client.post(
+        "/api/v1/query",
+        json={"question": "what is the quarterly budget?", "top_k": 5},
+    ).json()
+    assert q["num_contexts"] == 0
