@@ -19,9 +19,11 @@ import importlib
 import logging
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 import requests
 
+from rag_engine.core.embeddings import retry_transient
 from rag_engine.core.retrieval import (
     compact_spaced_letters,
     extract_keywords,
@@ -154,21 +156,37 @@ def context_prompt(question: str, contexts: list[str]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _generate_openai(user_content: str, settings) -> str:
+def reset_provider_caches() -> None:
+    """Clear cached provider clients (test/refresh hook)."""
+    _openai_llm_client.cache_clear()
+    _claude_client.cache_clear()
+
+
+@lru_cache(maxsize=4)
+def _openai_llm_client(api_key: str):
+    """Cached client: connection reuse instead of a new client per call."""
     from openai import OpenAI
 
+    return OpenAI(api_key=api_key)
+
+
+def _generate_openai(user_content: str, settings) -> str:
     if not settings.openai_api_key:
         raise RuntimeError("OPENAI_API_KEY is required for LLM_PROVIDER=openai")
-    client = OpenAI(api_key=settings.openai_api_key)
-    response = client.chat.completions.create(
-        model=settings.openai_model,
-        temperature=settings.llm_temperature,
-        max_tokens=settings.llm_max_tokens,
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": user_content},
-        ],
-    )
+    client = _openai_llm_client(settings.openai_api_key)
+
+    def _call():
+        return client.chat.completions.create(
+            model=settings.openai_model,
+            temperature=settings.llm_temperature,
+            max_tokens=settings.llm_max_tokens,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_content},
+            ],
+        )
+
+    response = retry_transient(_call)
     return (response.choices[0].message.content or "").strip()
 
 
@@ -194,19 +212,29 @@ def _generate_gemini(user_content: str, settings) -> str:
     return (response.text or "").strip()
 
 
-def _generate_claude(user_content: str, settings) -> str:
+@lru_cache(maxsize=4)
+def _claude_client(api_key: str):
+    """Cached client: connection reuse instead of a new client per call."""
     import anthropic
 
+    return anthropic.Anthropic(api_key=api_key)
+
+
+def _generate_claude(user_content: str, settings) -> str:
     if not settings.anthropic_api_key:
         raise RuntimeError("ANTHROPIC_API_KEY is required for LLM_PROVIDER=claude")
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-    response = client.messages.create(
-        model=settings.claude_model,
-        temperature=settings.llm_temperature,
-        max_tokens=settings.llm_max_tokens,
-        system=SYSTEM_PROMPT,
-        messages=[{"role": "user", "content": user_content}],
-    )
+    client = _claude_client(settings.anthropic_api_key)
+
+    def _call():
+        return client.messages.create(
+            model=settings.claude_model,
+            temperature=settings.llm_temperature,
+            max_tokens=settings.llm_max_tokens,
+            system=SYSTEM_PROMPT,
+            messages=[{"role": "user", "content": user_content}],
+        )
+
+    response = retry_transient(_call)
     text_blocks = [
         b.text for b in response.content if getattr(b, "type", "") == "text"
     ]
