@@ -145,3 +145,87 @@ def test_rank_records_skill_question_regression():
     contexts, _sources = rank_records("what skills are listed?", records, top_k=2)
     # The skill-marked record must rank first (and not raise NameError).
     assert contexts[0] == "Skills include Python and retrieval engineering"
+
+
+# --- query cache ---------------------------------------------------------
+
+
+class CachingStorage:
+    """Fake with cache-compatible attributes, counting search calls."""
+
+    mode = "embedded"
+    collection = "docs"
+
+    def __init__(self, records):
+        self.records = records
+        self.searches = 0
+
+    def search(self, query_vector, top_k, source=None, owner=None):
+        self.searches += 1
+        return {
+            "contexts": [r["text"] for r in self.records],
+            "sources": [r["source"] for r in self.records],
+            "records": self.records,
+        }
+
+
+def test_query_cache_hits_and_invalidation(monkeypatch):
+    from rag_engine.core.retrieval import (
+        invalidate_query_cache,
+        query_cache_stats,
+    )
+
+    monkeypatch.setenv("EMBED_PROVIDER", "local")
+    monkeypatch.setenv("RAG_QUERY_CACHE_TTL_S", "60")
+    fake = CachingStorage(
+        [{"text": "budget is 42 million", "source": "a.pdf", "score": 0.9}]
+    )
+
+    first = search_contexts("what is the budget?", 5, storage=fake)
+    second = search_contexts("what is the budget?", 5, storage=fake)
+    assert first == second
+    assert fake.searches == 1  # second query was a cache hit
+    assert query_cache_stats()["hits"] >= 1
+
+    # A write invalidates: the next query recomputes.
+    invalidate_query_cache()
+    search_contexts("what is the budget?", 5, storage=fake)
+    assert fake.searches == 2
+
+
+def test_query_cache_ttl_expiry(monkeypatch):
+
+    monkeypatch.setenv("EMBED_PROVIDER", "local")
+    monkeypatch.setenv("RAG_QUERY_CACHE_TTL_S", "0")  # expire instantly
+    fake = CachingStorage(
+        [{"text": "budget is 42 million", "source": "a.pdf", "score": 0.9}]
+    )
+    search_contexts("what is the budget?", 5, storage=fake)
+    search_contexts("what is the budget?", 5, storage=fake)
+    assert fake.searches == 2  # TTL=0 -> never cached
+
+
+def test_query_cache_bounded(monkeypatch):
+    from rag_engine.core.retrieval import QueryCache
+
+    monkeypatch.setenv("RAG_QUERY_CACHE_TTL_S", "60")
+    cache = QueryCache(max_entries=3)
+    for i in range(5):
+        cache.put((i,), {"v": i})
+    assert len(cache._entries) == 3
+    assert cache.get((0,)) is None  # oldest evicted
+    assert cache.get((4,)) == {"v": 4}
+
+
+def test_rank_records_suppresses_near_duplicates():
+    base = "The quarterly budget is 42 million dollars for the fiscal year"
+    records = [
+        {"text": base, "source": "a.pdf", "score": 0.9},
+        {"text": base + " again", "source": "a.pdf", "score": 0.8},
+        {"text": "Completely different launch timeline content", "source": "b.pdf", "score": 0.5},
+    ]
+    contexts, _sources = rank_records("what is the quarterly budget?", records, top_k=5)
+    # The near-duplicate fragment is dropped; distinct evidence survives.
+    assert len(contexts) == 2
+    assert any("launch timeline" in c for c in contexts)
+    assert sum(1 for c in contexts if "42 million" in c) == 1

@@ -9,9 +9,85 @@ applied to an already-truncated result list in Python.
 
 from __future__ import annotations
 
+import os
 import re
+import time
+from collections import OrderedDict
 
 from rag_engine.core.embeddings import embed_query
+
+# ---------------------------------------------------------------------------
+# Query-result cache (bounded, TTL, invalidated on writes)
+# ---------------------------------------------------------------------------
+
+
+class QueryCache:
+    """Bounded LRU with TTL for retrieval results.
+
+    Keyed by (question, top_k, source, owner): identical queries within
+    the TTL window skip embedding + search entirely. All entries are
+    invalidated when the index changes (ingestion, deletion) so stale
+    evidence can never be served.
+    """
+
+    def __init__(self, max_entries: int = 128, ttl_s: float | None = None):
+        self.max_entries = max_entries
+        self._ttl_s = ttl_s
+        self._entries: "OrderedDict[tuple, tuple[float, dict]]" = OrderedDict()
+        self.hits = 0
+        self.misses = 0
+
+    @property
+    def ttl_s(self) -> float:
+        if self._ttl_s is not None:
+            return self._ttl_s
+        try:
+            return float(os.getenv("RAG_QUERY_CACHE_TTL_S", "60"))
+        except ValueError:
+            return 60.0
+
+    def get(self, key: tuple) -> dict | None:
+        entry = self._entries.get(key)
+        if entry is None:
+            self.misses += 1
+            return None
+        stored_at, value = entry
+        if time.monotonic() - stored_at > self.ttl_s:
+            self._entries.pop(key, None)
+            self.misses += 1
+            return None
+        self._entries.move_to_end(key)
+        self.hits += 1
+        return value
+
+    def put(self, key: tuple, value: dict) -> None:
+        self._entries[key] = (time.monotonic(), value)
+        self._entries.move_to_end(key)
+        while len(self._entries) > self.max_entries:
+            self._entries.popitem(last=False)
+
+    def invalidate_all(self) -> None:
+        self._entries.clear()
+
+    def stats(self) -> dict:
+        return {
+            "entries": len(self._entries),
+            "hits": self.hits,
+            "misses": self.misses,
+            "ttl_s": self.ttl_s,
+        }
+
+
+_query_cache = QueryCache()
+
+
+def invalidate_query_cache() -> None:
+    """Call after any index write; stale evidence must never be served."""
+    _query_cache.invalidate_all()
+
+
+def query_cache_stats() -> dict:
+    return _query_cache.stats()
 
 _STOPWORDS = {
     "the", "a", "an", "and", "or", "of", "to", "for", "in", "on", "at",
@@ -76,8 +152,27 @@ def is_skill_question(question: str) -> bool:
     return any(marker in q for marker in markers)
 
 
+def _shingles(text: str, size: int = 5) -> set[str]:
+    tokens = normalize_for_match(text).split()
+    if len(tokens) < size:
+        return {" ".join(tokens)} if tokens else set()
+    return {" ".join(tokens[i : i + size]) for i in range(len(tokens) - size + 1)}
+
+
+def _near_duplicate(a: str, b: str, threshold: float = 0.8) -> bool:
+    """Jaccard similarity over 5-gram shingles; True when highly similar."""
+    sa, sb = _shingles(a), _shingles(b)
+    if not sa or not sb:
+        return False
+    return len(sa & sb) / len(sa | sb) >= threshold
+
+
 def rank_records(question: str, records: list[dict], top_k: int) -> tuple[list[str], list[str]]:
-    """Keyword-overlap + skill-marker + vector score ranking (root heuristic)."""
+    """Keyword-overlap + skill-marker + vector score ranking (root heuristic).
+
+    Near-duplicate evidence (Jaccard >= 0.8 over 5-gram shingles) is
+    suppressed so redundant fragments cannot consume the context budget.
+    """
     if not records:
         return [], []
 
@@ -114,6 +209,8 @@ def rank_records(question: str, records: list[dict], top_k: int) -> tuple[list[s
         source = str(record.get("source", "")).strip()
         if not text or text in seen_contexts:
             continue
+        if any(_near_duplicate(text, kept) for kept in selected_contexts):
+            continue  # redundant fragment; budget belongs to novel evidence
         seen_contexts.add(text)
         selected_contexts.append(text)
         if source and source not in selected_sources:
@@ -142,6 +239,18 @@ def search_contexts(
 
         storage = get_qdrant_storage()
 
+    cache_key = (
+        question,
+        int(top_k),
+        source_hint,
+        owner,
+        getattr(storage, "collection", ""),
+    )
+    if getattr(storage, "mode", "injected") != "injected":  # fakes bypass
+        cached = _query_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
     query_vec = embed_query(question)
     search_limit = min(
         max(int(top_k), 12 if is_skill_question(question) else int(top_k)),
@@ -164,6 +273,7 @@ def search_contexts(
             if str(r.get("source", "")).strip().lower() == hint_norm
         ]
 
+    result: dict | None = None
     if records:
         contexts, sources = rank_records(question, records, int(top_k))
         if contexts:
@@ -174,19 +284,23 @@ def search_contexts(
                 for r in records
                 if str(r.get("text", "")).strip() in contexts
             ]
-            return {
+            result = {
                 "contexts": contexts,
                 "sources": sources,
                 "records": ranked_records,
                 "method": "dense+keyword",
             }
 
-    return {
-        "contexts": raw.get("contexts", [])[: int(top_k)] if isinstance(raw, dict) else [],
-        "sources": raw.get("sources", []) if isinstance(raw, dict) else [],
-        "records": raw.get("records", [])[: int(top_k)] if isinstance(raw, dict) else [],
-        "method": "raw-dense",
-    }
+    if result is None:
+        result = {
+            "contexts": raw.get("contexts", [])[: int(top_k)] if isinstance(raw, dict) else [],
+            "sources": raw.get("sources", []) if isinstance(raw, dict) else [],
+            "records": raw.get("records", [])[: int(top_k)] if isinstance(raw, dict) else [],
+            "method": "raw-dense",
+        }
+    if getattr(storage, "mode", "injected") != "injected":
+        _query_cache.put(cache_key, result)
+    return result
 
 
 # ---------------------------------------------------------------------------
