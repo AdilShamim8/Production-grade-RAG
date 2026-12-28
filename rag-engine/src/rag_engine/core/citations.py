@@ -14,6 +14,7 @@ import re
 from rag_engine.models.schemas import Citation
 
 _MARKER_RE = re.compile(r"\[(\d{1,4})\]")
+_MARKER_PREFIX = re.compile(r"^\s*\[\d+\]\s*")
 _ABSTENTION = "I don't know based on provided documents."
 
 
@@ -95,12 +96,17 @@ def append_extractive_citations(
     marked_lines: list[str] = []
     citations: list[Citation] = []
     for raw_line in answer.splitlines():
-        line = raw_line.strip().lstrip("- ").strip()
+        line = _MARKER_PREFIX.sub("", raw_line.strip().lstrip("- ").strip())
         if not line:
             continue
         matched = None
         for i, candidate in enumerate(lowered):
-            if candidate and candidate[:80] in line:
+            if not candidate:
+                continue
+            # The snippet in the answer is a truncation of the context
+            # (or vice versa) — match on a shared prefix window from
+            # either side instead of assuming which one is longer.
+            if line[:60] in candidate or candidate[:60] in line:
                 matched = i
                 break
         if matched is None:

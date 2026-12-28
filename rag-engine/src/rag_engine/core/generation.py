@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import re
 from dataclasses import dataclass
 
 import requests
@@ -25,6 +26,7 @@ from rag_engine.core.retrieval import (
     compact_spaced_letters,
     extract_keywords,
     is_skill_question,
+    keyword_overlap,
     normalize_for_match,
 )
 
@@ -71,7 +73,7 @@ def evidence_only_answer(question: str, contexts: list[str]) -> str:
     scored: list[tuple[float, str]] = []
     for chunk in cleaned:
         norm = normalize_for_match(chunk)
-        overlap = sum(1 for kw in keywords if kw in norm)
+        overlap = keyword_overlap(keywords, chunk)
         marker_bonus = 0
         if is_skill and any(
             marker in norm
@@ -106,8 +108,16 @@ def evidence_only_answer(question: str, contexts: list[str]) -> str:
     return f"I am using strict evidence-only mode. Relevant evidence:\n{bullet_lines}"
 
 
+_PROMPT_NUMBER = re.compile(r"^\s*\[\d+\]\s*")
+
+
 def local_answer(user_content: str) -> str:
-    """Extract the context/question blocks from a rendered RAG prompt."""
+    """Extract the context/question blocks from a rendered RAG prompt.
+
+    Context lines arrive numbered by the citation prompt ("[1] text") —
+    the numbering is prompt scaffolding, not document content, and is
+    stripped before extraction so quoted evidence stays clean.
+    """
     marker = "Context:\n"
     q_marker = "\n\nQuestion:"
     if marker in user_content and q_marker in user_content:
@@ -118,12 +128,12 @@ def local_answer(user_content: str) -> str:
             else ""
         )
         lines = [
-            line.strip("- ").strip()
+            _PROMPT_NUMBER.sub("", line.strip("- ").strip())
             for line in context_block.splitlines()
             if line.strip()
         ]
         return evidence_only_answer(question, lines)
-    return "I don't know based on provided documents."
+    return ABSTENTION_ANSWER
 
 
 def context_prompt(question: str, contexts: list[str]) -> str:

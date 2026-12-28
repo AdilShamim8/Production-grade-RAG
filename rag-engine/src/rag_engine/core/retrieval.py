@@ -48,6 +48,25 @@ def extract_keywords(question: str) -> list[str]:
     return ordered
 
 
+def keyword_overlap(keywords: list[str], text: str) -> int:
+    """Count keyword hits in text using safe token matching.
+
+    The inherited heuristic used substring matching (``kw in text``),
+    which produced false relevance: 'out' matched 'without', 'set'
+    matched 'asset', filler text outscored real evidence. Token-exact
+    matching plus prefix stems (len>=5: 'quarter' matches 'quarterly')
+    keeps legitimate morphological matches without substring accidents.
+    """
+    tokens = set(normalize_for_match(text).split())
+    count = 0
+    for kw in keywords:
+        if kw in tokens:
+            count += 1
+        elif len(kw) >= 5 and any(t.startswith(kw) for t in tokens):
+            count += 1
+    return count
+
+
 def is_skill_question(question: str) -> bool:
     q = normalize_for_match(question)
     markers = (
@@ -66,8 +85,7 @@ def rank_records(question: str, records: list[dict], top_k: int) -> tuple[list[s
     is_skill = is_skill_question(question)
 
     def _score(record: dict) -> float:
-        text_norm = normalize_for_match(str(record.get("text", "")))
-        overlap = sum(1 for kw in keywords if kw in text_norm)
+        overlap = keyword_overlap(keywords, str(record.get("text", "")))
         skill_bonus = 0
         if is_skill and any(
             marker in text_norm
@@ -176,9 +194,8 @@ def search_contexts(
 
 
 def lexical_overlap(text: str, keywords: list[str]) -> int:
-    """How many query keywords appear in the text (normalized)."""
-    norm = normalize_for_match(text)
-    return sum(1 for kw in keywords if kw in norm)
+    """How many query keywords appear in the text (safe token matching)."""
+    return keyword_overlap(keywords, text)
 
 
 def rrf_fuse(rankings: dict[str, list[str]], k: int = 60) -> dict[str, float]:

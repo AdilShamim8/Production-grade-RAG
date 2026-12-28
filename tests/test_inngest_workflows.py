@@ -48,7 +48,8 @@ def test_ingest_function_steps(client, sample_doc, monkeypatch):
     result2 = asyncio.run(
         main.rag_ingest_pdf_impl(FakeCtx({"pdf_path": str(sample_doc)}))
     )
-    assert result2["ingested"] == result["ingested"]
+    assert result2["duplicate"] is True
+    assert result2["ingested"] == 0
 
 
 def test_ingest_function_rejects_traversal(client, monkeypatch):
