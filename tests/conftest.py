@@ -33,8 +33,12 @@ def isolated_environment(monkeypatch, tmp_path):
     import rag_engine.core.vector_store as vs
 
     vs._shared_store = None
+    import rag_engine.core.rag_chain as rc
+
+    rc.rag_chain = None
     yield
     vs._shared_store = None
+    rc.rag_chain = None
 
 
 @pytest.fixture(scope="session")
