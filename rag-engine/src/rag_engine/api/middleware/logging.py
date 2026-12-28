@@ -1,9 +1,9 @@
 import time
+
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
 from rag_engine.utils.logger import get_logger
-
 
 logger = get_logger(__name__)
 
