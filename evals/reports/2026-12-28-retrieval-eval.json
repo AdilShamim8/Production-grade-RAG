@@ -1,0 +1,1632 @@
+{
+  "kind": "retrieval-eval",
+  "recorded_at": "2026-12-28T15:27:58.787383+00:00",
+  "corpus_version": "synthetic-v1.0",
+  "corpus_hash": "8c2b2793ca2d3785",
+  "gold_version": "gold-v1.0",
+  "top_k": 5,
+  "n_questions": 24,
+  "n_dev": 12,
+  "n_heldout": 12,
+  "provider": "local (tfidf / hash / lexical) \u2014 pipeline measurements, not external model quality",
+  "embeddings": "tfidf fitted on corpus (l2-normalized); hash for lexical-only control",
+  "determinism": "fully deterministic (no RNG in retrieval path)",
+  "strategies": {
+    "lexical": {
+      "dev": {
+        "n_scored": 10,
+        "recall_at_k": 0.9,
+        "precision_at_k": 0.22,
+        "mrr": 0.9,
+        "ndcg_at_k": 0.892,
+        "recall_ci95": [
+          0.7,
+          1.0
+        ],
+        "per_question": {
+          "q01": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q03": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q05": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q07": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q09": {
+            "category": "identifier",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q11": {
+            "category": "multi-doc",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 0.9197207891481876
+          },
+          "q13": {
+            "category": "comparative",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q15": {
+            "category": "procedural",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q17": {
+            "category": "paraphrase",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q21": {
+            "category": "updated",
+            "recall": 0.0,
+            "precision": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          }
+        },
+        "by_category": {
+          "direct": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "numerical": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "identifier": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "multi-doc": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 0.9197
+          },
+          "comparative": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "procedural": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "paraphrase": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "updated": {
+            "n": 1,
+            "recall": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          }
+        }
+      },
+      "heldout": {
+        "n_scored": 10,
+        "recall_at_k": 1.0,
+        "precision_at_k": 0.24,
+        "mrr": 0.95,
+        "ndcg_at_k": 1.0051,
+        "recall_ci95": [
+          1.0,
+          1.0
+        ],
+        "per_question": {
+          "q02": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q04": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q06": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q08": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q10": {
+            "category": "identifier",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q12": {
+            "category": "multi-doc",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 0.9197207891481876
+          },
+          "q14": {
+            "category": "procedural",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q16": {
+            "category": "paraphrase",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 0.5,
+            "ndcg": 0.6309297535714575
+          },
+          "q20": {
+            "category": "conflict",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.5
+          },
+          "q24": {
+            "category": "injection",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        },
+        "by_category": {
+          "direct": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "numerical": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "identifier": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "multi-doc": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 0.9197
+          },
+          "procedural": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "paraphrase": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 0.5,
+            "ndcg": 0.6309
+          },
+          "conflict": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.5
+          },
+          "injection": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        }
+      },
+      "index_query_seconds": 0.29
+    },
+    "dense-tfidf": {
+      "dev": {
+        "n_scored": 10,
+        "recall_at_k": 0.85,
+        "precision_at_k": 0.2,
+        "mrr": 0.9,
+        "ndcg_at_k": 0.8613,
+        "recall_ci95": [
+          0.65,
+          1.0
+        ],
+        "per_question": {
+          "q01": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q03": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q05": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q07": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q09": {
+            "category": "identifier",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q11": {
+            "category": "multi-doc",
+            "recall": 0.5,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 0.6131471927654584
+          },
+          "q13": {
+            "category": "comparative",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q15": {
+            "category": "procedural",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q17": {
+            "category": "paraphrase",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q21": {
+            "category": "updated",
+            "recall": 0.0,
+            "precision": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          }
+        },
+        "by_category": {
+          "direct": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "numerical": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "identifier": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "multi-doc": {
+            "n": 1,
+            "recall": 0.5,
+            "mrr": 1.0,
+            "ndcg": 0.6131
+          },
+          "comparative": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "procedural": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "paraphrase": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "updated": {
+            "n": 1,
+            "recall": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          }
+        }
+      },
+      "heldout": {
+        "n_scored": 10,
+        "recall_at_k": 1.0,
+        "precision_at_k": 0.24,
+        "mrr": 0.9,
+        "ndcg_at_k": 0.9693,
+        "recall_ci95": [
+          1.0,
+          1.0
+        ],
+        "per_question": {
+          "q02": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q04": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q06": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q08": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q10": {
+            "category": "identifier",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q12": {
+            "category": "multi-doc",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q14": {
+            "category": "procedural",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 0.5,
+            "ndcg": 0.6309297535714575
+          },
+          "q16": {
+            "category": "paraphrase",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 0.5,
+            "ndcg": 0.6309297535714575
+          },
+          "q20": {
+            "category": "conflict",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.4306765580733931
+          },
+          "q24": {
+            "category": "injection",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        },
+        "by_category": {
+          "direct": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "numerical": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "identifier": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "multi-doc": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "procedural": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 0.5,
+            "ndcg": 0.6309
+          },
+          "paraphrase": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 0.5,
+            "ndcg": 0.6309
+          },
+          "conflict": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.4307
+          },
+          "injection": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        }
+      },
+      "index_query_seconds": 0.07
+    },
+    "dense+keyword": {
+      "dev": {
+        "n_scored": 10,
+        "recall_at_k": 0.9,
+        "precision_at_k": 0.22,
+        "mrr": 0.9,
+        "ndcg_at_k": 0.892,
+        "recall_ci95": [
+          0.7,
+          1.0
+        ],
+        "per_question": {
+          "q01": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q03": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q05": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q07": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q09": {
+            "category": "identifier",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q11": {
+            "category": "multi-doc",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 0.9197207891481876
+          },
+          "q13": {
+            "category": "comparative",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q15": {
+            "category": "procedural",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q17": {
+            "category": "paraphrase",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q21": {
+            "category": "updated",
+            "recall": 0.0,
+            "precision": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          }
+        },
+        "by_category": {
+          "direct": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "numerical": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "identifier": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "multi-doc": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 0.9197
+          },
+          "comparative": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "procedural": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "paraphrase": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "updated": {
+            "n": 1,
+            "recall": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          }
+        }
+      },
+      "heldout": {
+        "n_scored": 10,
+        "recall_at_k": 1.0,
+        "precision_at_k": 0.24,
+        "mrr": 0.95,
+        "ndcg_at_k": 1.0131,
+        "recall_ci95": [
+          1.0,
+          1.0
+        ],
+        "per_question": {
+          "q02": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q04": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q06": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q08": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q10": {
+            "category": "identifier",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q12": {
+            "category": "multi-doc",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q14": {
+            "category": "procedural",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q16": {
+            "category": "paraphrase",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 0.5,
+            "ndcg": 0.6309297535714575
+          },
+          "q20": {
+            "category": "conflict",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.5
+          },
+          "q24": {
+            "category": "injection",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        },
+        "by_category": {
+          "direct": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "numerical": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "identifier": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "multi-doc": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "procedural": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "paraphrase": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 0.5,
+            "ndcg": 0.6309
+          },
+          "conflict": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.5
+          },
+          "injection": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        }
+      },
+      "index_query_seconds": 0.13
+    },
+    "hybrid-rrf": {
+      "dev": {
+        "n_scored": 10,
+        "recall_at_k": 0.9,
+        "precision_at_k": 0.22,
+        "mrr": 0.9,
+        "ndcg_at_k": 0.885,
+        "recall_ci95": [
+          0.7,
+          1.0
+        ],
+        "per_question": {
+          "q01": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q03": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q05": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q07": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q09": {
+            "category": "identifier",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q11": {
+            "category": "multi-doc",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 0.8503449055347546
+          },
+          "q13": {
+            "category": "comparative",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q15": {
+            "category": "procedural",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q17": {
+            "category": "paraphrase",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q21": {
+            "category": "updated",
+            "recall": 0.0,
+            "precision": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          }
+        },
+        "by_category": {
+          "direct": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "numerical": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "identifier": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "multi-doc": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 0.8503
+          },
+          "comparative": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "procedural": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "paraphrase": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "updated": {
+            "n": 1,
+            "recall": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          }
+        }
+      },
+      "heldout": {
+        "n_scored": 10,
+        "recall_at_k": 1.0,
+        "precision_at_k": 0.24,
+        "mrr": 0.9,
+        "ndcg_at_k": 0.9693,
+        "recall_ci95": [
+          1.0,
+          1.0
+        ],
+        "per_question": {
+          "q02": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q04": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q06": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q08": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q10": {
+            "category": "identifier",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q12": {
+            "category": "multi-doc",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q14": {
+            "category": "procedural",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 0.5,
+            "ndcg": 0.6309297535714575
+          },
+          "q16": {
+            "category": "paraphrase",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 0.5,
+            "ndcg": 0.6309297535714575
+          },
+          "q20": {
+            "category": "conflict",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.4306765580733931
+          },
+          "q24": {
+            "category": "injection",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        },
+        "by_category": {
+          "direct": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "numerical": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "identifier": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "multi-doc": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "procedural": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 0.5,
+            "ndcg": 0.6309
+          },
+          "paraphrase": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 0.5,
+            "ndcg": 0.6309
+          },
+          "conflict": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.4307
+          },
+          "injection": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        }
+      },
+      "index_query_seconds": 0.12
+    }
+  },
+  "chunking_variants": {
+    "splitter": {
+      "n_chunks": 12,
+      "dev": {
+        "n_scored": 10,
+        "recall_at_k": 0.9,
+        "precision_at_k": 0.22,
+        "mrr": 0.9,
+        "ndcg_at_k": 0.892,
+        "recall_ci95": [
+          0.7,
+          1.0
+        ],
+        "per_question": {
+          "q01": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q03": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q05": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q07": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q09": {
+            "category": "identifier",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q11": {
+            "category": "multi-doc",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 0.9197207891481876
+          },
+          "q13": {
+            "category": "comparative",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q15": {
+            "category": "procedural",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q17": {
+            "category": "paraphrase",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q21": {
+            "category": "updated",
+            "recall": 0.0,
+            "precision": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          }
+        },
+        "by_category": {
+          "direct": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "numerical": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "identifier": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "multi-doc": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 0.9197
+          },
+          "comparative": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "procedural": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "paraphrase": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "updated": {
+            "n": 1,
+            "recall": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          }
+        }
+      },
+      "heldout": {
+        "n_scored": 10,
+        "recall_at_k": 1.0,
+        "precision_at_k": 0.24,
+        "mrr": 0.95,
+        "ndcg_at_k": 1.0131,
+        "recall_ci95": [
+          1.0,
+          1.0
+        ],
+        "per_question": {
+          "q02": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q04": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q06": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q08": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q10": {
+            "category": "identifier",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q12": {
+            "category": "multi-doc",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q14": {
+            "category": "procedural",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q16": {
+            "category": "paraphrase",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 0.5,
+            "ndcg": 0.6309297535714575
+          },
+          "q20": {
+            "category": "conflict",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.5
+          },
+          "q24": {
+            "category": "injection",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        },
+        "by_category": {
+          "direct": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "numerical": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "identifier": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "multi-doc": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "procedural": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "paraphrase": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 0.5,
+            "ndcg": 0.6309
+          },
+          "conflict": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.5
+          },
+          "injection": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        }
+      }
+    },
+    "window": {
+      "n_chunks": 69,
+      "dev": {
+        "n_scored": 10,
+        "recall_at_k": 0.8,
+        "precision_at_k": 0.18,
+        "mrr": 0.8,
+        "ndcg_at_k": 0.8,
+        "recall_ci95": [
+          0.5,
+          1.0
+        ],
+        "per_question": {
+          "q01": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q03": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q05": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q07": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q09": {
+            "category": "identifier",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q11": {
+            "category": "multi-doc",
+            "recall": 0.0,
+            "precision": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          },
+          "q13": {
+            "category": "comparative",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q15": {
+            "category": "procedural",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q17": {
+            "category": "paraphrase",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q21": {
+            "category": "updated",
+            "recall": 0.0,
+            "precision": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          }
+        },
+        "by_category": {
+          "direct": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "numerical": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "identifier": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "multi-doc": {
+            "n": 1,
+            "recall": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          },
+          "comparative": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "procedural": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "paraphrase": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "updated": {
+            "n": 1,
+            "recall": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          }
+        }
+      },
+      "heldout": {
+        "n_scored": 10,
+        "recall_at_k": 0.8,
+        "precision_at_k": 0.18,
+        "mrr": 0.75,
+        "ndcg_at_k": 0.8131,
+        "recall_ci95": [
+          0.5,
+          1.0
+        ],
+        "per_question": {
+          "q02": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q04": {
+            "category": "direct",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q06": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q08": {
+            "category": "numerical",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q10": {
+            "category": "identifier",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q12": {
+            "category": "multi-doc",
+            "recall": 0.0,
+            "precision": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          },
+          "q14": {
+            "category": "procedural",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "q16": {
+            "category": "paraphrase",
+            "recall": 0.0,
+            "precision": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          },
+          "q20": {
+            "category": "conflict",
+            "recall": 1.0,
+            "precision": 0.4,
+            "mrr": 0.5,
+            "ndcg": 1.1309297535714575
+          },
+          "q24": {
+            "category": "injection",
+            "recall": 1.0,
+            "precision": 0.2,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        },
+        "by_category": {
+          "direct": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "numerical": {
+            "n": 2,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "identifier": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "multi-doc": {
+            "n": 1,
+            "recall": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          },
+          "procedural": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          },
+          "paraphrase": {
+            "n": 1,
+            "recall": 0.0,
+            "mrr": 0.0,
+            "ndcg": 0.0
+          },
+          "conflict": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 0.5,
+            "ndcg": 1.1309
+          },
+          "injection": {
+            "n": 1,
+            "recall": 1.0,
+            "mrr": 1.0,
+            "ndcg": 1.0
+          }
+        }
+      }
+    }
+  }
+}

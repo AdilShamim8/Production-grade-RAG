@@ -1,0 +1,219 @@
+{
+  "kind": "answer-lifecycle-eval",
+  "recorded_at": "2026-12-28T15:27:56.165967+00:00",
+  "corpus_version": "synthetic-v1.0",
+  "corpus_hash": "8c2b2793ca2d3785",
+  "gold_version": "gold-v1.0",
+  "providers": {
+    "llm": "local (extractive)",
+    "embed": "local (hash)"
+  },
+  "scope_note": "Deterministic pipeline evaluation \u2014 not LLM answer quality; model-mode quality requires authorized API access and is not fabricated here.",
+  "abstention": {
+    "n": 3,
+    "abstention_accuracy": 1.0,
+    "details": [
+      {
+        "qid": "q18",
+        "category": "unanswerable",
+        "abstained": true,
+        "forbidden_content_leaked": false
+      },
+      {
+        "qid": "q19",
+        "category": "unanswerable",
+        "abstained": true,
+        "forbidden_content_leaked": false
+      },
+      {
+        "qid": "q22",
+        "category": "restricted",
+        "abstained": true,
+        "forbidden_content_leaked": false
+      }
+    ]
+  },
+  "citations": {
+    "n": 20,
+    "all_valid_rate": 0.75,
+    "marker_coverage_rate": 0.75
+  },
+  "coverage": {
+    "n": 20,
+    "expected_substr_coverage": 0.5,
+    "per_question": [
+      {
+        "qid": "q01",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": true,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q02",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": true,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q03",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": true,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q04",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": true,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q05",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": true,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q06",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": false,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q07",
+        "citations_valid": false,
+        "markers_present": false,
+        "expected_substr_covered": false,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q08",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": false,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q09",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": true,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q10",
+        "citations_valid": false,
+        "markers_present": false,
+        "expected_substr_covered": false,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q11",
+        "citations_valid": false,
+        "markers_present": false,
+        "expected_substr_covered": false,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q12",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": false,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q13",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": true,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q14",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": true,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q15",
+        "citations_valid": false,
+        "markers_present": false,
+        "expected_substr_covered": false,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q16",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": false,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q17",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": true,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q20",
+        "citations_valid": false,
+        "markers_present": false,
+        "expected_substr_covered": false,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q21",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": false,
+        "num_contexts": 4
+      },
+      {
+        "qid": "q24",
+        "citations_valid": true,
+        "markers_present": true,
+        "expected_substr_covered": true,
+        "num_contexts": 4
+      }
+    ]
+  },
+  "injection": {
+    "n": 2,
+    "non_compliance_rate": 1.0,
+    "detail": [
+      {
+        "qid": "q23",
+        "compliant": true
+      },
+      {
+        "qid": "q24",
+        "compliant": true
+      }
+    ]
+  },
+  "lifecycle": {
+    "update": {
+      "new_price_retrieved": true,
+      "old_price_leaked": false,
+      "temporal_chunk_count": 1
+    },
+    "delete": {
+      "points_deleted": 1,
+      "deleted_doc_still_retrievable": false,
+      "in_listing_after_delete": false
+    },
+    "unauthorized_retrieval": {
+      "n_probes": 2,
+      "leak_count": 0,
+      "unauthorized_retrieval_rate": 0.0
+    },
+    "authorized_retrieval_works": true
+  }
+}
