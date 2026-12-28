@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from rag_engine.config import get_settings
 from rag_engine.core.documents import DocumentService
+from rag_engine.observability.metrics import metrics
 from rag_engine.core.generation import (
     MODE_EXTRACTIVE,
     generate_answer_with_mode,
@@ -44,6 +45,10 @@ import engine_bootstrap  # noqa: F401  (sys.path side effect)
 load_dotenv()
 
 logger = logging.getLogger("uvicorn")
+
+import time as _time_mod  # noqa: E402
+
+_PROCESS_START = _time_mod.time()
 
 
 def _extra_ingest_dirs() -> list[str]:
@@ -530,25 +535,28 @@ async def local_query_ai(payload: LocalQueryRequest, request: Request):
 
     settings = get_settings()
     owner = get_request_owner(request)
-    if settings.retrieval_strategy == "hybrid":
-        from rag_engine.core.retrieval import hybrid_search_contexts
+    with metrics.timed("retrieval"):
+        if settings.retrieval_strategy == "hybrid":
+            from rag_engine.core.retrieval import hybrid_search_contexts
 
-        found = hybrid_search_contexts(
-            payload.question, int(payload.top_k), payload.source_hint,
-            owner=owner,
-        )
-    else:
-        found = search_contexts(
-            payload.question, int(payload.top_k), payload.source_hint,
-            owner=owner,
-        )
+            found = hybrid_search_contexts(
+                payload.question, int(payload.top_k), payload.source_hint,
+                owner=owner,
+            )
+        else:
+            found = search_contexts(
+                payload.question, int(payload.top_k), payload.source_hint,
+                owner=owner,
+            )
     contexts = found.get("contexts", [])
     records = found.get("records", [])
     contexts, records, context_chars = apply_context_budget(contexts, records)
 
-    answer_result = generate_answer_with_mode(
-        citation_prompt(payload.question, contexts)
-    )
+    with metrics.timed("generation"):
+        answer_result = generate_answer_with_mode(
+            citation_prompt(payload.question, contexts)
+        )
+    metrics.increment("queries_total")
     if answer_result.mode == MODE_EXTRACTIVE:
         answer, citations = append_extractive_citations(
             answer_result.answer, contexts, records
@@ -569,7 +577,65 @@ async def local_query_ai(payload: LocalQueryRequest, request: Request):
         "retrieval_method": found.get("method", "dense"),
         "context_chars": context_chars,
         "citations": citations_payload,
+        "latency_ms": {
+            "retrieval": metrics.histogram("retrieval").count
+            and round(metrics.histogram("retrieval").total_ms, 1),
+            "generation": round(metrics.histogram("generation").total_ms, 1),
+        },
     }
+
+
+
+@app.get("/api/health")
+async def health():
+    """Honest health: storage mode, counts, uptime, metrics snapshot."""
+    import time as _time
+
+    from rag_engine.config import get_settings
+
+    settings = get_settings()
+    storage_info = {"connected": False, "mode": "unavailable", "documents": 0}
+    try:
+        from vector_db import get_qdrant_storage
+
+        storage = get_qdrant_storage()
+        storage_info = {
+            "connected": True,
+            "mode": storage.mode,
+            "documents": storage.count(),
+        }
+    except Exception as exc:  # noqa: BLE001 - health must never raise
+        storage_info["error"] = str(exc)[:200]
+    return {
+        "status": "healthy" if storage_info.get("connected") else "degraded",
+        "storage": storage_info,
+        "collection": settings.qdrant_collection,
+        "embed_provider": settings.embed_provider,
+        "embed_dim": settings.effective_embed_dim,
+        "llm_provider": settings.llm_provider,
+        "uptime_seconds": round(_time.time() - _PROCESS_START, 1),
+        "version": "0.2.0",
+    }
+
+
+@app.get("/api/metrics")
+async def metrics_snapshot():
+    """Process-lifetime latency/call metrics (in-process only)."""
+    return metrics.snapshot()
+
+
+@app.get("/api/readiness")
+async def readiness():
+    """Readiness: can the app serve queries right now."""
+    try:
+        from vector_db import get_qdrant_storage
+
+        storage = get_qdrant_storage()
+        storage.count()
+        return {"ready": True, "storage_mode": storage.mode}
+    except Exception as exc:  # noqa: BLE001
+        return {"ready": False, "reason": str(exc)[:200]}
+
 
 
 inngest.fast_api.serve(app, inngest_client, [rag_ingest_pdf, rag_query_pdf_ai])
