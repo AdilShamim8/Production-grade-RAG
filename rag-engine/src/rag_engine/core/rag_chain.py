@@ -19,7 +19,6 @@ from rag_engine.core.document_loader import (
 )
 from rag_engine.core.embeddings import embed_texts
 from rag_engine.core.generation import (
-    context_prompt,
     generate_answer_with_mode,
 )
 from rag_engine.core.retrieval import search_contexts
