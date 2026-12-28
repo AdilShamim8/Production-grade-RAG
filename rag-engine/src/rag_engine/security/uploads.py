@@ -77,24 +77,35 @@ def save_upload(data: bytes, filename: str, uploads_dir: str | Path | None = Non
     return safe
 
 
-def resolve_confined_path(requested: str | Path, uploads_dir: str | Path | None = None) -> Path:
-    """Resolve ``requested`` and refuse anything outside the uploads dir.
+def resolve_confined_path(
+    requested: str | Path,
+    uploads_dir: str | Path | None = None,
+    extra_dirs: list[str | Path] | None = None,
+) -> Path:
+    """Resolve ``requested`` and refuse anything outside allowed roots.
 
     Accepts absolute paths that already point inside the uploads
     directory (the deployed flow) and bare filenames (the UI flow).
-    Rejects traversal attempts and absolute paths elsewhere on the host
-    (G-029: the API must not become a local-file-inclusion indexer).
+    ``extra_dirs`` lets a trusted deployment allowlist additional ingest
+    roots (``RAG_ALLOWED_INGEST_DIRS``). Rejects traversal attempts and
+    absolute paths elsewhere on the host (G-029: the API must not become a
+    local-file-inclusion indexer).
     """
     base = (Path(uploads_dir) if uploads_dir else Path(get_settings().uploads_dir)).resolve()
+    allowed_roots = [base] + [
+        Path(d).resolve() for d in (extra_dirs or []) if str(d).strip()
+    ]
     requested_path = Path(requested)
     if requested_path.is_absolute():
         candidate = requested_path.resolve()
     else:
         candidate = (base / requested_path).resolve()
-    try:
-        candidate.relative_to(base)
-    except ValueError as exc:
-        raise UploadValidationError(
-            f"Path escapes the uploads directory: {requested}"
-        ) from exc
-    return candidate
+    for root in allowed_roots:
+        try:
+            candidate.relative_to(root)
+            return candidate
+        except ValueError:
+            continue
+    raise UploadValidationError(
+        f"Path escapes the allowed ingest directories: {requested}"
+    )
