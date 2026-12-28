@@ -114,6 +114,20 @@ class QueryRequest(BaseModel):
     source_hint: str | None = None
 
 
+class Citation(BaseModel):
+    """A validated reference from the answer into retrieved evidence."""
+
+    marker: int = Field(..., ge=1)
+    source: str
+    page: int | None = None
+    snippet: str = Field(default="", max_length=300)
+    valid: bool = Field(
+        default=True,
+        description="False when the marker references evidence that was "
+        "not retrieved (hallucinated citation)",
+    )
+
+
 class SourceDocument(BaseModel):
     content: str
     source: str
@@ -125,9 +139,12 @@ class SourceDocument(BaseModel):
 class QueryResponse(BaseModel):
     answer: str
     sources: list[SourceDocument] = Field(default_factory=list)
+    citations: list[Citation] = Field(default_factory=list)
     num_contexts: int = 0
     mode: str = "model"
     degraded_reason: str | None = None
+    retrieval_method: str = "dense"
+    context_chars: int = 0
     query_time_ms: float = 0.0
     tokens_used: int | None = None
     model: str | None = None
