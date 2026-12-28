@@ -29,6 +29,7 @@ from rag_engine.core.document_loader import (
     load_document_chunks,
 )
 from rag_engine.core.rag_chain import render_payloads
+from rag_engine.core.retrieval import invalidate_query_cache
 from rag_engine.core.vector_store import (
     QdrantStorage,
     get_qdrant_storage,
@@ -132,6 +133,7 @@ class DocumentService:
         ids = [point_id(source_id, c.index) for c in chunks]
         payloads = render_payloads(chunks, source_id, content_hash)
         self.storage.upsert(ids, vectors, payloads, owner=owner)
+        invalidate_query_cache()  # stale evidence must never be served
 
         # Stale cleanup: chunks beyond the new count must not survive
         # (documents that shrank on replacement).
@@ -150,4 +152,5 @@ class DocumentService:
         )
 
     def delete_document(self, source_id: str, owner: str | None = None) -> int:
+        invalidate_query_cache()  # stale evidence must never be served
         return self.storage.delete_by_source(source_id, owner=owner)
