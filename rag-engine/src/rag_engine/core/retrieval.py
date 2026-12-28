@@ -85,13 +85,14 @@ def rank_records(question: str, records: list[dict], top_k: int) -> tuple[list[s
     is_skill = is_skill_question(question)
 
     def _score(record: dict) -> float:
-        overlap = keyword_overlap(keywords, str(record.get("text", "")))
+        text = str(record.get("text", ""))
+        overlap = keyword_overlap(keywords, text)
         skill_bonus = 0
         if is_skill and any(
-            marker in text_norm
+            marker in normalize_for_match(text)
             for marker in (
-                "skill", "skills", "technical", "technology", "stack",
-                "tool", "experience",
+                "skill", "skills", "technical", "technology",
+                "stack", "tool", "experience",
             )
         ):
             skill_bonus = 3

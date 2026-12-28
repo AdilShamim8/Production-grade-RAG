@@ -26,8 +26,12 @@ _REDACTION_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"ghp_[A-Za-z0-9]{20,}"), "ghp_***REDACTED***"),
     (re.compile(r"gho_[A-Za-z0-9]{20,}"), "gho_***REDACTED***"),
     (re.compile(r"AIza[A-Za-z0-9_-]{20,}"), "AIza***REDACTED***"),
-    (re.compile(r"(?i)authorization['\"]?\s*[:=]\s*['\"]?bearer\s+\S+"), "Authorization: Bearer ***REDACTED***"),
-    (re.compile(r"(?i)(api[_-]?key['\"]?\s*[:=]\s*['\"]?)[A-Za-z0-9_\-\.]{16,}"), r"\1***REDACTED***"),
+    (re.compile(
+        r"(?i)authorization['\"]?\s*[:=]\s*['\"]?bearer\s+\S+"
+    ), "Authorization: Bearer ***REDACTED***"),
+    (re.compile(
+        r"(?i)(api[_-]?key['\"]?\s*[:=]\s*['\"]?)[A-Za-z0-9_\-\.]{16,}"
+    ), r"\1***REDACTED***"),
 ]
 
 

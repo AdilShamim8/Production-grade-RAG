@@ -129,3 +129,19 @@ def test_search_contexts_case_insensitive_hint_fallback(monkeypatch):
     assert fake.calls[0]["source"] == "report.pdf"
     assert fake.calls[1]["source"] is None
     assert result["contexts"] == ["budget facts here"]
+
+
+def test_rank_records_skill_question_regression():
+    """Skill questions must not crash the ranker (CI lint caught a
+    NameError left behind by the keyword_overlap refactor)."""
+    records = [
+        {
+            "text": "Skills include Python and retrieval engineering",
+            "source": "s.pdf",
+            "score": 0.5,
+        },
+        {"text": "unrelated filler", "source": "f.pdf", "score": 0.4},
+    ]
+    contexts, _sources = rank_records("what skills are listed?", records, top_k=2)
+    # The skill-marked record must rank first (and not raise NameError).
+    assert contexts[0] == "Skills include Python and retrieval engineering"

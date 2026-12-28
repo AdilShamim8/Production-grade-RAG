@@ -11,15 +11,12 @@ from rag_engine.observability.logging import (
     configure_logging,
     redact,
     set_request_id,
-    get_request_id,
 )
 from rag_engine.observability.metrics import MetricsRegistry
 from rag_engine.security.rate_limit import (
-    RateLimitExceeded,
     SlidingWindowLimiter,
     limiter_from_env,
 )
-
 
 # --- redaction -----------------------------------------------------------
 
