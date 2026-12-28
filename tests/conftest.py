@@ -36,9 +36,13 @@ def isolated_environment(monkeypatch, tmp_path):
     import rag_engine.core.rag_chain as rc
 
     rc.rag_chain = None
+    from rag_engine.core.retrieval import invalidate_query_cache
+
+    invalidate_query_cache()
     yield
     vs._shared_store = None
     rc.rag_chain = None
+    invalidate_query_cache()
 
 
 @pytest.fixture(scope="session")

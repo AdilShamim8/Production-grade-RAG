@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     # --- Context budget ---
     context_budget_chars: int = Field(default=12000, ge=500)
 
+    # --- Provider transport ---
+    provider_timeout_s: float = Field(default=30.0, gt=0, le=600)
+
     # --- API ---
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)

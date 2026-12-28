@@ -46,7 +46,7 @@ def fake_openai(monkeypatch):
     created = []
     emb.reset_provider_caches()
 
-    def factory(api_key=None):
+    def factory(api_key=None, timeout=None):
         created.append(api_key)
         return client
 
@@ -170,7 +170,7 @@ def test_openai_generation_contract(monkeypatch):
     fake_chat = FakeChat()
     created = []
 
-    def factory(api_key=None):
+    def factory(api_key=None, timeout=None):
         created.append(api_key)
         return SimpleNamespace(chat=fake_chat)
 
@@ -203,7 +203,7 @@ def test_claude_generation_contract(monkeypatch):
             )()
 
     class FakeAnthropic:
-        def __init__(self, api_key=None):
+        def __init__(self, api_key=None, timeout=None):
             self.messages = FakeMessages()
 
     monkeypatch.setenv("LLM_PROVIDER", "claude")

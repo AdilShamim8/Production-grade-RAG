@@ -163,17 +163,19 @@ def reset_provider_caches() -> None:
 
 
 @lru_cache(maxsize=4)
-def _openai_llm_client(api_key: str):
+def _openai_llm_client(api_key: str, timeout_s: float = 30.0):
     """Cached client: connection reuse instead of a new client per call."""
     from openai import OpenAI
 
-    return OpenAI(api_key=api_key)
+    return OpenAI(api_key=api_key, timeout=timeout_s)
 
 
 def _generate_openai(user_content: str, settings) -> str:
     if not settings.openai_api_key:
         raise RuntimeError("OPENAI_API_KEY is required for LLM_PROVIDER=openai")
-    client = _openai_llm_client(settings.openai_api_key)
+    client = _openai_llm_client(
+        settings.openai_api_key, settings.provider_timeout_s
+    )
 
     def _call():
         return client.chat.completions.create(
@@ -213,17 +215,19 @@ def _generate_gemini(user_content: str, settings) -> str:
 
 
 @lru_cache(maxsize=4)
-def _claude_client(api_key: str):
+def _claude_client(api_key: str, timeout_s: float = 30.0):
     """Cached client: connection reuse instead of a new client per call."""
     import anthropic
 
-    return anthropic.Anthropic(api_key=api_key)
+    return anthropic.Anthropic(api_key=api_key, timeout=timeout_s)
 
 
 def _generate_claude(user_content: str, settings) -> str:
     if not settings.anthropic_api_key:
         raise RuntimeError("ANTHROPIC_API_KEY is required for LLM_PROVIDER=claude")
-    client = _claude_client(settings.anthropic_api_key)
+    client = _claude_client(
+        settings.anthropic_api_key, settings.provider_timeout_s
+    )
 
     def _call():
         return client.messages.create(
@@ -248,6 +252,7 @@ def _generate_ollama(user_content: str, settings) -> str:
     response = requests.post(
         f"{settings.ollama_base_url}/api/chat",
         headers=headers,
+        timeout=settings.provider_timeout_s,
         json={
             "model": settings.ollama_model,
             "messages": [
@@ -257,7 +262,6 @@ def _generate_ollama(user_content: str, settings) -> str:
             "stream": False,
             "options": {"temperature": settings.llm_temperature},
         },
-        timeout=120,
     )
     response.raise_for_status()
     content = response.json().get("message", {}).get("content", "").strip()

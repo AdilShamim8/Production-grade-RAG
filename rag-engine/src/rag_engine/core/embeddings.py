@@ -94,15 +94,17 @@ def reset_provider_caches() -> None:
 
 
 @lru_cache(maxsize=4)
-def _openai_embed_client(api_key: str):
+def _openai_embed_client(api_key: str, timeout_s: float = 30.0):
     """Cached client: connection reuse instead of a new client per call."""
     from openai import OpenAI
 
-    return OpenAI(api_key=api_key)
+    return OpenAI(api_key=api_key, timeout=timeout_s)
 
 
 def _embed_openai(texts: list[str], model: str, api_key: str) -> list[list[float]]:
-    client = _openai_embed_client(api_key)
+    from rag_engine.config import get_settings
+
+    client = _openai_embed_client(api_key, get_settings().provider_timeout_s)
     vectors: list[list[float]] = []
     for start in range(0, len(texts), OPENAI_EMBED_BATCH):
         batch = texts[start : start + OPENAI_EMBED_BATCH]
@@ -169,6 +171,7 @@ def embed_texts(texts: list[str]) -> list[list[float]]:
     settings = get_settings()
     provider = settings.embed_provider
     dim = settings.effective_embed_dim
+    _ = settings  # provider_timeout_s consumed per provider below
 
     if provider == "openai":
         if not settings.openai_api_key:
