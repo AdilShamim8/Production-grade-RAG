@@ -56,10 +56,15 @@ class GenerationResult:
 
 
 def evidence_only_answer(question: str, contexts: list[str]) -> str:
-    """Best-effort extraction from retrieved evidence; never invents."""
+    """Best-effort extraction from retrieved evidence; never invents.
+
+    Abstention gate (G-018): when no retrieved chunk shares any keyword
+    with the question, the honest answer is the canonical abstention —
+    not the first chunk regardless of relevance.
+    """
     cleaned = [compact_spaced_letters(c.strip()) for c in contexts if c and c.strip()]
     if not cleaned:
-        return "I don't know based on provided documents."
+        return ABSTENTION_ANSWER
 
     keywords = extract_keywords(question)
     is_skill = is_skill_question(question)
@@ -81,8 +86,8 @@ def evidence_only_answer(question: str, contexts: list[str]) -> str:
     scored.sort(key=lambda item: item[0], reverse=True)
     snippets: list[str] = []
     for _score, chunk in scored:
-        if _score <= 0 and snippets:
-            continue
+        if _score <= 0:
+            continue  # zero-evidence chunks are not evidence for this query
         snippet = chunk.replace("\n", " ").strip()[:220]
         if snippet and snippet not in snippets:
             snippets.append(snippet)
@@ -90,7 +95,7 @@ def evidence_only_answer(question: str, contexts: list[str]) -> str:
             break
 
     if not snippets:
-        snippets = [cleaned[0].replace("\n", " ").strip()[:220]]
+        return ABSTENTION_ANSWER
 
     bullet_lines = "\n".join(f"- {s}" for s in snippets)
     if is_skill:

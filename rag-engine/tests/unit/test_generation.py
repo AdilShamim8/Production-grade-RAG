@@ -17,10 +17,17 @@ from rag_engine.core.generation import (
 
 
 def test_local_mode_is_labeled_extractive():
-    prompt = context_prompt("what color?", ["the sky is blue"])
+    prompt = context_prompt("what color is the sky?", ["the sky is blue"])
     result = generate_answer_with_mode(prompt)
     assert result.mode == MODE_EXTRACTIVE
     assert "blue" in result.answer
+
+
+def test_abstention_when_no_evidence_matches():
+    """G-018: zero keyword overlap must abstain, not quote a random chunk."""
+    prompt = context_prompt("what color?", ["the quarterly budget is 42 million"])
+    result = generate_answer_with_mode(prompt)
+    assert is_abstention(result.answer)
 
 
 def test_legacy_string_contract():
@@ -38,7 +45,7 @@ def test_ollama_failure_degrades_labeled(monkeypatch):
     monkeypatch.setattr(
         "rag_engine.core.generation.requests.post", failing_post
     )
-    prompt = context_prompt("what color?", ["the sky is blue"])
+    prompt = context_prompt("what color is the sky?", ["the sky is blue"])
     result = generate_answer_with_mode(prompt)
     assert result.mode == MODE_FALLBACK
     assert result.degraded_reason and "ollama" in result.degraded_reason.lower()
