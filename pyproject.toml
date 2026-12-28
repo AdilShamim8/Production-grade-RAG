@@ -48,5 +48,7 @@ exclude = [
 select = ["E", "F", "I"]
 
 [tool.ruff.lint.per-file-ignores]
-# Legacy UI file pending its dedicated workstream rewrite.
+# The UI preserves original help/UX strings verbatim for visual identity;
+# line-length churn there is not worth breaking preserved copy.
 "streamlit_app.py" = ["E501"]
+

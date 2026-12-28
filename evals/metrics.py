@@ -19,7 +19,6 @@ def _relevant_marks(retrieved_texts: list[str], gold_facts: list[str]) -> list[b
 def recall_at_k(retrieved: list[str], gold_facts: list[str], k: int) -> float:
     if not gold_facts:
         return 0.0
-    marks = _relevant_marks(retrieved[:k], gold_facts)
     # Recall over *distinct gold facts found* in the top-k window.
     found = set()
     for text in retrieved[:k]:
@@ -32,9 +31,8 @@ def recall_at_k(retrieved: list[str], gold_facts: list[str], k: int) -> float:
 def precision_at_k(retrieved: list[str], gold_facts: list[str], k: int) -> float:
     if not retrieved:
         return 0.0
-    marks = _relevant_marks(retrieved[:k], gold_facts)
-    hits = sum(marks)
-    return hits / min(k, len(retrieved)) if retrieved else 0.0
+    hits = sum(_relevant_marks(retrieved[:k], gold_facts))
+    return hits / min(k, len(retrieved))
 
 
 def mrr(retrieved: list[str], gold_facts: list[str]) -> float:

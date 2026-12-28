@@ -114,7 +114,10 @@ def build_corpus() -> list[SyntheticDocument]:
             body="\n".join(
                 [
                     _fact("F-LAUNCH-DATE", "The Borealis launch is scheduled for 14 October."),
-                    _fact("F-TEAM-SIZE", "Project Borealis is staffed by a team of nine engineers."),
+                    _fact(
+                        "F-TEAM-SIZE",
+                        "Project Borealis is staffed by a team of nine engineers.",
+                    ),
                     _fact(
                         "F-BUDGET-30",
                         "The Borealis project budget is 30 million dollars over two years.",
@@ -132,7 +135,10 @@ def build_corpus() -> list[SyntheticDocument]:
             "Helios Security Review",
             body="\n".join(
                 [
-                    _fact("F-CVE-2211", "The security audit closed 21 findings, including CVE-2211."),
+                    _fact(
+                        "F-CVE-2211",
+                        "The security audit closed 21 findings, including CVE-2211.",
+                    ),
                     _fact(
                         "F-ENCRYPT",
                         "All Helios data volumes are encrypted with AES-256 at rest.",
@@ -199,7 +205,8 @@ def build_corpus() -> list[SyntheticDocument]:
                     ),
                     _fact(
                         "F-FAILOVER",
-                        "The failover procedure moves traffic to the standby region in under five minutes.",
+                        "The failover procedure moves traffic to the standby "
+                        "region in under five minutes.",
                     ),
                     "Runbook sections cover incident severity levels, escalation "
                     "contacts and communication templates for customer notifications.",
@@ -282,7 +289,10 @@ def build_corpus() -> list[SyntheticDocument]:
             "Polaris Pricing (superseded version)",
             body="\n".join(
                 [
-                    _fact("F-PRICE-OLD", "Polaris pricing starts at 12 dollars per seat per month."),
+                    _fact(
+                        "F-PRICE-OLD",
+                        "Polaris pricing starts at 12 dollars per seat per month.",
+                    ),
                 ]
             ),
         )

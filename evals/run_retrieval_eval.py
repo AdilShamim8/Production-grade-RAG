@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from datetime import datetime, timezone
@@ -33,8 +32,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import engine_bootstrap  # noqa: E402,F401  (makes rag_engine importable)
-
 from rag_engine.core.document_loader import Chunk  # noqa: E402
 from rag_engine.core.retrieval import (  # noqa: E402
     extract_keywords,
@@ -43,6 +40,8 @@ from rag_engine.core.retrieval import (  # noqa: E402
     rrf_fuse,
 )
 from rag_engine.core.vector_store import QdrantStorage, point_id  # noqa: E402
+
+import engine_bootstrap  # noqa: E402,F401  (makes rag_engine importable)
 
 sys.path.insert(0, str(ROOT / "evals"))
 from corpus import CORPUS_VERSION, build_corpus, corpus_hash  # noqa: E402

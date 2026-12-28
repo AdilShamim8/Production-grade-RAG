@@ -27,7 +27,6 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from rag_engine.config import get_settings
 from rag_engine.core.documents import DocumentService
-from rag_engine.observability.metrics import metrics
 from rag_engine.core.generation import (
     MODE_EXTRACTIVE,
     generate_answer_with_mode,
@@ -38,6 +37,7 @@ from rag_engine.models.schemas import (
     RAGSearchResult,
     RAGUpsertResult,
 )
+from rag_engine.observability.metrics import metrics
 from rag_engine.security.uploads import UploadValidationError, resolve_confined_path
 
 import engine_bootstrap  # noqa: F401  (sys.path side effect)
