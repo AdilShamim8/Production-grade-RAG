@@ -32,8 +32,8 @@ def both_clients(tmp_path, monkeypatch):
         encoding="utf-8",
     )
 
-    import rag_engine.core.vector_store as vs
     import rag_engine.core.rag_chain as rc
+    import rag_engine.core.vector_store as vs
 
     vs._shared_store = None
     rc.rag_chain = None

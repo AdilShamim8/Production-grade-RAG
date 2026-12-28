@@ -232,10 +232,10 @@ def test_fake_pdf_rejected(client, tmp_path, monkeypatch):
 def test_oversize_request_body_rejected(client, monkeypatch):
     """S-04: huge JSON payloads are refused before buffering."""
     monkeypatch.setenv("MAX_UPLOAD_SIZE_MB", "0.001")
-    import importlib
-    import main
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+
+    import main
 
     fresh = FastAPI()
     main._install_security_middleware(fresh)

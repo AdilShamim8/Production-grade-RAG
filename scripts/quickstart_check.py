@@ -63,9 +63,9 @@ def main() -> int:
     os.environ["RAG_STATUS_FILE"] = str(tmp / "status.json")
 
     from fastapi.testclient import TestClient
+    from rag_engine.security.uploads import save_upload
 
     import main as app_module
-    from rag_engine.security.uploads import save_upload
 
     print("Production-grade RAG — no-cost quickstart (all steps real, zero credentials)\n")
 
@@ -113,6 +113,7 @@ def main() -> int:
 
     def inspect():
         from rag_engine.core.embeddings import embed_query
+
         from vector_db import get_qdrant_storage
 
         found = get_qdrant_storage().search(
@@ -165,7 +166,7 @@ def main() -> int:
         return "new value retrievable; old value absent"
 
     def delete():
-        response = client.delete(f"/api/documents/quickstart_handbook.pdf")
+        response = client.delete("/api/documents/quickstart_handbook.pdf")
         assert response.json()["deleted"] >= 1
         return "all points removed"
 
