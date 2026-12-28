@@ -4,185 +4,127 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=flat&logo=fastapi)](https://fastapi.tiangolo.com/)
 [![Streamlit](https://img.shields.io/badge/Streamlit-FF4B4B?style=flat&logo=streamlit&logoColor=white)](https://streamlit.io/)
 [![Qdrant](https://img.shields.io/badge/Qdrant-f90050?style=flat&logo=qdrant&logoColor=white)](https://qdrant.tech/)
+[![CI](https://github.com/AdilShamim8/Production-grade-RAG/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AdilShamim8/Production-grade-RAG/actions/workflows/ci.yml)
 
-A production-focused Retrieval-Augmented Generation (RAG) system for PDF ingestion and grounded Q&A.
+A production-oriented Retrieval-Augmented Generation engine for PDF
+ingestion and grounded Q&A: a root application (Streamlit + FastAPI +
+Inngest durable workflows) and a packaged engine (`rag-engine/`) that
+now share one implementation of the business logic.
 
-This repository includes:
-- A root application optimized for fast iteration with Streamlit, FastAPI, and Inngest workflow orchestration.
-- A packaged implementation under rag-engine with modular API, core services, and tests.
+## Capability status — read this first
 
-## Why This Project
+| Capability | Status | Evidence |
+|---|---|---|
+| Duplicate-safe ingestion (content hash) | implemented + tested | `rag-engine/tests/integration/test_lifecycle.py` |
+| Document replacement + stale-chunk cleanup | implemented + tested | same |
+| Deletion excludes docs from retrieval | implemented + tested | same + answer eval (rate 0.00) |
+| Durable ingestion with retry classification | implemented + tested (8 scenarios) | `tests/test_durable_execution.py` |
+| Owner-scoped document isolation | implemented + tested (single-user default) | `tests/test_security.py` |
+| Upload validation (traversal, magic bytes, size) | implemented + tested | `tests/test_security.py` |
+| Citations with validation | implemented + tested | `tests/test_query_quality.py` |
+| Abstention on insufficient evidence | implemented + tested | same |
+| Hybrid retrieval (RRF) | implemented, opt-in, benchmarked (no gain on this corpus) | `evals/reports/` |
+| Latency/health/metrics endpoints | implemented + tested | `tests/test_observability_api.py` |
+| Load baseline | measured | `evals/reports/*-load-test.json` |
+| Hosted-LLM answer quality | **not measured** (needs authorized API access) | reports state this explicitly |
+| License | **not selected** — owner decision pending | `docs/decisions/licensing.md` |
 
-The goal is practical document intelligence, not notebook demos:
-- Multi-provider LLM and embedding support: OpenAI, Gemini, Claude, Ollama, and local fallback paths.
-- Durable workflow mode using Inngest step functions.
-- Local-first resilience with graceful fallback when remote dependencies are unavailable.
-- Source-aware answers with retrieval-backed context.
+## Quick start (any OS, zero cost)
 
-## High-Level Architecture
-
-```text
-PDF Upload -> Chunking -> Embeddings -> Qdrant -> Top-K Retrieval -> LLM Answer
-               |                               |
-               +--------- Inngest Step Functions ----------+
+```bash
+python -m venv .venv && source .venv/bin/activate    # Windows: .venv\Scripts\activate
+pip install -e rag-engine "streamlit>=1.49" "inngest>=0.5.6"
+python scripts/quickstart_check.py                  # 15-step guided verification
+python -m streamlit run streamlit_app.py            # open http://localhost:8501
 ```
 
-Core design patterns:
-- Deterministic IDs for idempotent re-ingestion.
-- Provider abstraction via environment configuration.
-- Graceful degradation for vector store and model services.
-- Preflight diagnostics in UI for developer-friendly troubleshooting.
+The quickstart runs the full product loop offline — real PDF upload,
+ingestion, grounded query, citation validation, duplicate re-upload,
+replacement, deletion, simulated provider failure (labeled fallback),
+and the evaluation suite — with zero credentials.
 
-## Project Layout
+### Full workflow mode (optional)
 
-```text
-.
-├── main.py                 # FastAPI + Inngest functions (root app)
-├── streamlit_app.py        # Streamlit UI with local fallback + preflight checks
-├── data_loader.py          # PDF loading, chunking, embeddings
-├── vector_db.py            # Qdrant integration with local fallback
-├── custom_types.py         # Pydantic models
-├── qdrant_storage/         # Embedded/local Qdrant data path
-├── uploads/                # Uploaded PDFs
-├── doc.md                  # Extended technical walkthrough
-└── rag-engine/             # Packaged production structure
-    ├── src/rag_engine/
-    ├── tests/
-    ├── docker/
-    └── pyproject.toml
-```
-
-## Quick Start (Windows PowerShell)
-
-### 1. Create and activate virtual environment
-
-```powershell
-python -m venv .venv
-(Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned) ; (& .\.venv\Scripts\Activate.ps1)
-```
-
-### 2. Install dependencies
-
-```powershell
-python -m pip install --upgrade pip
-python -m pip install -e .
-```
-
-### 3. Run Streamlit UI (local mode)
-
-```powershell
-python -m streamlit run streamlit_app.py
-```
-
-Open: http://127.0.0.1:8501
-
-This mode is enough to ingest and query with local fallback behavior.
-
-## Full Workflow Mode (Streamlit + FastAPI + Inngest)
-
-Run each service in a separate terminal from repository root.
-
-### Terminal A: FastAPI backend
-
-```powershell
-$env:INNGEST_DEV='1'
+```bash
+# Terminal A: FastAPI backend
 python -m uvicorn main:app --host 127.0.0.1 --port 8000
-```
-
-### Terminal B: Inngest Dev Server
-
-```powershell
-.\.tools\inngest\inngest.exe dev -u http://127.0.0.1:8000/api/inngest --no-discovery
-```
-
-### Terminal C: Streamlit UI
-
-```powershell
+# Terminal B: Inngest Dev Server (durable workflows)
+npx inngest-cli@latest dev -u http://127.0.0.1:8000/api/inngest --no-discovery
+# Terminal C: UI
 python -m streamlit run streamlit_app.py
 ```
 
-Expected endpoints:
-- Streamlit: http://127.0.0.1:8501
-- FastAPI Inngest endpoint: http://127.0.0.1:8000/api/inngest
-- Inngest Dev Server: http://127.0.0.1:8288
+Toggle workflow mode from the UI sidebar; preflight diagnostics show
+which services are up and exact startup commands when they are not.
+
+## Architecture
+
+```text
+Streamlit UI ──► FastAPI (main.py) ──► rag_engine (canonical engine)
+                     │                     ├── documents (lifecycle)
+                     │                     ├── retrieval (dense+keyword / RRF hybrid)
+                     │                     ├── generation (multi-provider, labeled modes)
+                     │                     ├── citations (validated [n] markers)
+                     │                     ├── vector_store (Qdrant + embedded fallback)
+                     │                     ├── workflow_state (durable job registry)
+                     │                     ├── security (uploads, owners, rate limits)
+                     │                     └── observability (metrics, redacted logs)
+                     └── Inngest durable functions (idempotent steps)
+                          qdrant (remote or embedded)     LLM/embedding providers
+```
+
+- Root modules (`data_loader.py`, `vector_db.py`, `custom_types.py`) are
+  compatibility wrappers over the engine (ADR-0002).
+- The packaged API (`rag-engine`) serves the same engine under
+  `/api/v1` with its own app factory.
+
+Decisions: `docs/decisions/` · Audit and gaps: `docs/audit/` ·
+Threat model: `docs/security/threat-model.md` · Runbook:
+`docs/runbooks/operations.md`.
 
 ## Configuration
 
-The root app reads configuration from .env.
+Copy `.env.example` to `.env`. Key groups: providers (LLM/embedding),
+Qdrant (remote URL or embedded path), ingestion (chunking, upload
+limits), retrieval (strategy, top-k, context budget), security
+(`RAG_ALLOWED_INGEST_DIRS`, `RAG_TRUSTED_OWNER_HEADER`,
+`RAG_RATE_LIMIT_RPM`), observability.
 
-Important variables:
-- LLM_PROVIDER: openai | gemini | claude | ollama | local
-- EMBED_PROVIDER: openai | gemini | ollama | local
-- OLLAMA_BASE_URL
-- OLLAMA_MODEL
-- OLLAMA_EMBED_MODEL
-- INNGEST_ENABLED: true | false
-- INNGEST_DEV: 1 | 0
-- INNGEST_API_BASE: usually http://127.0.0.1:8288/v1
-- INNGEST_EVENT_API_BASE: usually http://127.0.0.1:8288
-- QDRANT_PATH: local embedded storage path
-- EMBED_DIM: should match embedding model output dimensions
+## Evaluation
 
-Note: Keep secrets such as API keys in .env and never commit them.
-
-## Running The Packaged Service (rag-engine)
-
-If you want the package-based API/UI implementation:
-
-```powershell
-cd rag-engine
-python -m pip install -e .[dev]
-python -m uvicorn rag_engine.api.app:app --reload --port 8000
+```bash
+python evals/run_retrieval_eval.py   # strategy + chunking benchmarks
+python evals/run_answer_eval.py       # abstention, citations, injection, lifecycle
 ```
 
-Optional commands (from rag-engine):
+Measured results and honest limitations live in
+`evals/reports/` (see the benchmark report). Deterministic local runs
+measure pipeline behavior — never reported as model quality.
 
-```powershell
-pytest
-ruff check src tests
+## Testing & CI
+
+```bash
+pytest tests/               # root application suite (offline)
+cd rag-engine && pytest     # engine suite (offline)
+ruff check .                # lint (engine: cd rag-engine && ruff check src tests)
 ```
 
-## Docker (rag-engine)
+CI (`.github/workflows/ci.yml`) runs both suites on every push and PR.
 
-From rag-engine directory:
+## Docker (packaged API)
 
-```powershell
-docker compose -f docker/docker-compose.yml up --build
+```bash
+cd rag-engine && docker compose -f docker/docker-compose.yml up --build
 ```
 
-This launches Qdrant and the packaged API service.
+Launches Qdrant + the packaged API with health checks. (Validated
+statically in this environment; a Docker daemon is required to build.)
 
-## Troubleshooting
+## Deployment notes
 
-### Streamlit shows Inngest preflight warning
-- Verify FastAPI is running on port 8000.
-- Verify Inngest Dev Server is running on port 8288.
-- Confirm .env has INNGEST_API_BASE and INNGEST_EVENT_API_BASE set to localhost endpoints.
-
-### Qdrant unavailable
-- The app will attempt local embedded fallback using QDRANT_PATH.
-- Ensure the process can write to qdrant_storage.
-
-### Provider/API errors
-- Check provider keys and model names in .env.
-- For Ollama, confirm OLLAMA_BASE_URL and model availability.
-
-## Security Notes
-
-- Do not commit .env files with real secrets.
-- Use local model providers for sensitive workloads when data residency is required.
-- Restrict uploaded document handling to trusted sources and controlled environments.
-
-## Engineering Highlights
-
-- Multi-provider runtime routing for both embeddings and generation.
-- Local fallback mode for degraded infrastructure conditions.
-- Deterministic ingestion IDs for idempotency.
-- Source-aware answers to improve auditability and trust.
-
-## License
-
-Add your preferred license file (MIT, Apache-2.0, etc.) at repository root.
+- Live app: https://grade-rag.streamlit.app/ (unchanged by this work).
+- Single-user by default; see `SECURITY.md` before exposing any port.
+- No license yet: all rights reserved until the owner selects one.
 
 ---
 
