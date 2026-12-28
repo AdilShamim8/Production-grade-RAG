@@ -1,15 +1,16 @@
 import asyncio
 import json
 import os
-from pathlib import Path
 import time
 import uuid
+from pathlib import Path
 
 import inngest
 import requests
 import streamlit as st
 from dotenv import load_dotenv, set_key
-from data_loader import load_and_chunk_pdf, embed_texts
+
+from data_loader import embed_texts, load_and_chunk_pdf
 from vector_db import get_qdrant_storage
 
 load_dotenv()
