@@ -1,6 +1,6 @@
 {
   "kind": "retrieval-eval",
-  "recorded_at": "2026-12-28T15:33:50.219432+00:00",
+  "recorded_at": "2026-12-28T15:44:15.899953+00:00",
   "corpus_version": "synthetic-v1.0",
   "corpus_hash": "8c2b2793ca2d3785",
   "gold_version": "gold-v1.0",
@@ -279,7 +279,7 @@
           }
         }
       },
-      "index_query_seconds": 0.29
+      "index_query_seconds": 0.3
     },
     "dense-tfidf": {
       "dev": {
@@ -1086,7 +1086,7 @@
           }
         }
       },
-      "index_query_seconds": 0.12
+      "index_query_seconds": 0.13
     }
   },
   "chunking_variants": {
