@@ -95,3 +95,18 @@ def test_chunk_size_and_overlap_respected(tmp_path, monkeypatch):
     # SentenceSplitter budgets in tokens; ~4 chars/token is the practical
     # ceiling for a 200-token chunk.
     assert all(len(c.text) <= 200 * 8 for c in chunks)
+
+
+def test_splitter_nltk_missing_degrades_to_windows(monkeypatch, tmp_path):
+    """CI runners without nltk corpora must still chunk (logged, not fatal)."""
+    from rag_engine.core import document_loader as dl
+
+    def broken_split(self, text):
+        raise LookupError("Resource corpora/stopwords not found")
+
+    monkeypatch.setattr(dl.SentenceSplitter, "split_text", broken_split)
+    doc = tmp_path / "nltkless.txt"
+    doc.write_text("sentence about budgets. " * 60, encoding="utf-8")
+    chunks = load_document_chunks(doc)
+    assert chunks
+    assert all(len(c.text) <= 1200 for c in chunks)

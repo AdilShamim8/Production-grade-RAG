@@ -112,6 +112,43 @@ def _make_splitter() -> SentenceSplitter:
     )
 
 
+def _fallback_window_split(text: str, chunk_size: int, overlap: int) -> list[str]:
+    """Fixed-window splitting used when the sentence splitter is unusable."""
+    step = max(chunk_size - overlap, 1)
+    if len(text) <= chunk_size:
+        return [text]
+    return [
+        text[i : i + chunk_size]
+        for i in range(0, max(len(text) - chunk_size + 1, 1), step)
+    ]
+
+
+def _safe_split(splitter: SentenceSplitter, page_text: str) -> list[str]:
+    """Split with graceful degradation when nltk data is unavailable.
+
+    llama-index's SentenceSplitter needs NLTK corpora on first use; in
+    minimal environments (CI runners, slim containers) that data may be
+    absent. Degrade to fixed-window chunking instead of failing the
+    entire ingestion — logged loudly, never silent.
+    """
+    try:
+        return splitter.split_text(page_text)
+    except LookupError as exc:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "SentenceSplitter unavailable (%s); falling back to "
+            "fixed-window chunking",
+            exc,
+        )
+        from rag_engine.config import get_settings
+
+        settings = get_settings()
+        return _fallback_window_split(
+            page_text, settings.chunk_size, settings.chunk_overlap
+        )
+
+
 def load_document_chunks(path: str | Path) -> list[Chunk]:
     """Load a document and split it into provenance-carrying chunks."""
     p = _validate_path(path)
@@ -119,7 +156,7 @@ def load_document_chunks(path: str | Path) -> list[Chunk]:
     splitter = _make_splitter()
     chunks: list[Chunk] = []
     for page_text, page_num in _split_pages(p):
-        for piece in splitter.split_text(page_text):
+        for piece in _safe_split(splitter, page_text):
             piece = piece.strip()
             if not piece:
                 continue
