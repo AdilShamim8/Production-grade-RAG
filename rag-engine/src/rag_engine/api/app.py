@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from rag_engine.api.middleware.error_handler import register_exception_handlers
 from rag_engine.api.middleware.logging import LoggingMiddleware
-from rag_engine.api.routes import documents, health, query
+from rag_engine.api.routes import documents, health, query, status
 from rag_engine.config import get_settings
 from rag_engine.utils.logger import get_logger
 
@@ -53,6 +53,7 @@ def create_app() -> FastAPI:
     app.include_router(health.router, tags=["Health"])
     app.include_router(documents.router, prefix="/api/v1", tags=["Documents"])
     app.include_router(query.router, prefix="/api/v1", tags=["Query"])
+    app.include_router(status.router, prefix="/api/v1", tags=["Status"])
     return app
 
 
