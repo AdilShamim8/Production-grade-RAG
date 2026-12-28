@@ -22,7 +22,8 @@ from pathlib import Path
 import inngest
 import inngest.fast_api
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from rag_engine.config import get_settings
 from rag_engine.core.documents import DocumentService
@@ -53,6 +54,66 @@ def _extra_ingest_dirs() -> list[str]:
 def resolve_ingest_path(requested: str) -> Path:
     """Confine ingest paths to the uploads dir + allowlisted roots."""
     return resolve_confined_path(requested, extra_dirs=_extra_ingest_dirs())
+
+
+def get_request_owner(request: Request) -> str:
+    """Owner identity for document scoping.
+
+    Default posture is single-user (owner "local"). A deployment behind
+    an authenticating proxy can set RAG_TRUSTED_OWNER_HEADER to read the
+    trusted identity header; client-supplied values are otherwise
+    ignored — identities never come from arbitrary client claims.
+    """
+    header = os.getenv("RAG_TRUSTED_OWNER_HEADER", "").strip()
+    if header:
+        value = request.headers.get(header, "").strip()
+        if value:
+            return value
+    return "local"
+
+
+def _install_security_middleware(app: FastAPI) -> None:
+    from rag_engine.observability.logging import (
+        configure_logging,
+        set_request_id,
+    )
+    from rag_engine.security.rate_limit import limiter_from_env
+
+    configure_logging(level=os.getenv("LOG_LEVEL", "INFO"))
+    limiter = limiter_from_env()
+
+    @app.middleware("http")
+    async def request_context_middleware(request: Request, call_next):
+        import uuid as _uuid
+
+        request_id = request.headers.get("X-Request-ID") or str(
+            _uuid.uuid4()
+        )
+        set_request_id(request_id)
+        try:
+            response = await call_next(request)
+        finally:
+            set_request_id(None)
+        response.headers["X-Request-ID"] = request_id
+        return response
+
+    if limiter is None:
+        return
+
+    @app.middleware("http")
+    async def rate_limit_middleware(request: Request, call_next):
+        client_ip = (
+            request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+            or (request.client.host if request.client else "unknown")
+        )
+        retry_after = limiter.check(f"ip:{client_ip}")
+        if retry_after is not None:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "rate limit exceeded"},
+                headers={"Retry-After": str(int(retry_after) + 1)},
+            )
+        return await call_next(request)
 
 
 def get_document_service() -> DocumentService:
@@ -124,8 +185,9 @@ async def rag_ingest_pdf_impl(ctx: inngest.Context):
         # the last successful job's chunk count. A lost write (index
         # shrank since the job succeeded) is NOT a duplicate — the
         # re-run must heal it.
+        owner = ctx.event.data.get("owner", "local")
         duplicate = False
-        existing = get_document_service().find_by_source(source_id)
+        existing = get_document_service().find_by_source(source_id, owner=owner)
         if (
             existing is not None
             and existing.content_hash == content_hash
@@ -175,6 +237,7 @@ async def rag_ingest_pdf_impl(ctx: inngest.Context):
                 chunks,
                 chunks_and_src.source_id or "",
                 content_hash=validation.get("content_hash"),
+                owner=ctx.event.data.get("owner", "local"),
             )
         except Exception as exc:
             # Transient by default: the job stays in processing so the
@@ -303,10 +366,11 @@ class LocalDeleteRequest(BaseModel):
 
 
 app = FastAPI(title="Production-grade RAG", version="0.2.0")
+_install_security_middleware(app)
 
 
 @app.post("/api/local-ingest")
-async def local_ingest(payload: LocalIngestRequest):
+async def local_ingest(payload: LocalIngestRequest, request: Request):
     """Duplicate-safe, confined ingestion of a document."""
     try:
         resolved = resolve_ingest_path(payload.pdf_path)
@@ -314,9 +378,10 @@ async def local_ingest(payload: LocalIngestRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     source_id = payload.source_id or resolved.name
+    owner = get_request_owner(request)
     service = get_document_service()
     try:
-        outcome = service.ingest_document(str(resolved), source_id)
+        outcome = service.ingest_document(str(resolved), source_id, owner=owner)
     except UploadValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except FileNotFoundError as exc:
@@ -335,25 +400,29 @@ async def local_ingest(payload: LocalIngestRequest):
 
 
 @app.get("/api/documents")
-async def list_documents():
-    """Index-derived listing of ingested documents."""
+async def list_documents(request: Request):
+    """Index-derived listing of ingested documents (owner-scoped)."""
     service = get_document_service()
+    owner = get_request_owner(request)
     return {
+        "owner": owner,
         "documents": [
             {
                 "source_id": d.source_id,
                 "chunks": d.chunks,
                 "content_hash": d.content_hash,
             }
-            for d in service.list_documents()
+            for d in service.list_documents(owner=owner)
         ]
     }
 
 
 @app.get("/api/documents/{source_id}")
-async def get_document(source_id: str):
+async def get_document(source_id: str, request: Request):
     service = get_document_service()
-    found = service.find_by_source(source_id)
+    found = service.find_by_source(
+        source_id, owner=get_request_owner(request)
+    )
     if found is None:
         raise HTTPException(status_code=404, detail=f"Document not found: {source_id}")
     return {
@@ -364,7 +433,7 @@ async def get_document(source_id: str):
 
 
 @app.delete("/api/documents/{source_id}")
-async def delete_document(source_id: str):
+async def delete_document(source_id: str, request: Request):
     """Deletion is idempotent; deleted documents stop being retrievable.
 
     Also tombstones the source in the ingestion job registry so an
@@ -374,8 +443,9 @@ async def delete_document(source_id: str):
     from rag_engine.core.workflow_state import IngestionStatusStore
 
     service = get_document_service()
-    existing = service.find_by_source(source_id)
-    deleted = service.delete_document(source_id)
+    owner = get_request_owner(request)
+    existing = service.find_by_source(source_id, owner=owner)
+    deleted = service.delete_document(source_id, owner=owner)
     IngestionStatusStore().tombstone(
         source_id, existing.content_hash if existing else None
     )
@@ -429,9 +499,12 @@ async def get_ingestion(job_id: str):
 
 
 @app.post("/api/local-query-context")
-async def local_query_context(payload: LocalQueryRequest):
+async def local_query_context(payload: LocalQueryRequest, request: Request):
     found = search_contexts(
-        payload.question, int(payload.top_k), payload.source_hint
+        payload.question,
+        int(payload.top_k),
+        payload.source_hint,
+        owner=get_request_owner(request),
     )
     contexts = found.get("contexts", [])
     from rag_engine.core.generation import evidence_only_answer
@@ -446,7 +519,7 @@ async def local_query_context(payload: LocalQueryRequest):
 
 
 @app.post("/api/local-query-ai")
-async def local_query_ai(payload: LocalQueryRequest):
+async def local_query_ai(payload: LocalQueryRequest, request: Request):
     from rag_engine.core.citations import (
         append_extractive_citations,
         build_citations,
@@ -456,15 +529,18 @@ async def local_query_ai(payload: LocalQueryRequest):
     from rag_engine.core.retrieval import apply_context_budget
 
     settings = get_settings()
+    owner = get_request_owner(request)
     if settings.retrieval_strategy == "hybrid":
         from rag_engine.core.retrieval import hybrid_search_contexts
 
         found = hybrid_search_contexts(
-            payload.question, int(payload.top_k), payload.source_hint
+            payload.question, int(payload.top_k), payload.source_hint,
+            owner=owner,
         )
     else:
         found = search_contexts(
-            payload.question, int(payload.top_k), payload.source_hint
+            payload.question, int(payload.top_k), payload.source_hint,
+            owner=owner,
         )
     contexts = found.get("contexts", [])
     records = found.get("records", [])

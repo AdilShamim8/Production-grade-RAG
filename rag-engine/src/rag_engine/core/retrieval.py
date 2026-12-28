@@ -110,6 +110,7 @@ def search_contexts(
     top_k: int,
     source_hint: str | None = None,
     storage=None,
+    owner: str | None = None,
 ) -> dict:
     """Search + rank. Returns ``{"contexts": [...], "sources": [...]}``.
 
@@ -127,7 +128,9 @@ def search_contexts(
         max(int(top_k), 12 if is_skill_question(question) else int(top_k)),
         20,
     )
-    raw = storage.search(query_vec, search_limit, source=source_hint or None)
+    raw = storage.search(
+        query_vec, search_limit, source=source_hint or None, owner=owner
+    )
     records = raw.get("records", []) if isinstance(raw, dict) else []
 
     # Python-side case-insensitive fallback (root-app compatibility for
@@ -135,7 +138,7 @@ def search_contexts(
     if source_hint and not records and isinstance(raw, dict):
         hint_norm = source_hint.strip().lower()
         # Re-run unfiltered and post-filter by normalized source.
-        wide = storage.search(query_vec, search_limit)
+        wide = storage.search(query_vec, search_limit, owner=owner)
         records = [
             r
             for r in (wide.get("records", []) if isinstance(wide, dict) else [])
@@ -197,6 +200,7 @@ def hybrid_search_contexts(
     top_k: int,
     source_hint: str | None = None,
     storage=None,
+    owner: str | None = None,
     candidate_multiplier: int | None = None,
 ) -> dict:
     """Dense candidate superset + lexical ranking fused with RRF.
@@ -222,7 +226,9 @@ def hybrid_search_contexts(
     limit = min(max(int(top_k) * multiplier, int(top_k)), 50)
 
     query_vec = embed_query(question)
-    raw = storage.search(query_vec, limit, source=source_hint or None)
+    raw = storage.search(
+        query_vec, limit, source=source_hint or None, owner=owner
+    )
     records = raw.get("records", []) if isinstance(raw, dict) else []
     if not records:
         return {"contexts": [], "sources": [], "records": [], "method": "hybrid_rrf"}

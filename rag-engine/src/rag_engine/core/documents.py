@@ -65,8 +65,10 @@ class DocumentService:
     # Reads (derived from the index — the index is the source of truth)
     # ------------------------------------------------------------------
 
-    def find_by_source(self, source_id: str) -> DocumentSummary | None:
-        for entry in self.storage.scroll_sources():
+    def find_by_source(
+        self, source_id: str, owner: str | None = None
+    ) -> DocumentSummary | None:
+        for entry in self.storage.scroll_sources(owner=owner):
             if entry["source"] == source_id:
                 return DocumentSummary(
                     source_id=source_id,
@@ -75,14 +77,14 @@ class DocumentService:
                 )
         return None
 
-    def list_documents(self) -> list[DocumentSummary]:
+    def list_documents(self, owner: str | None = None) -> list[DocumentSummary]:
         return [
             DocumentSummary(
                 source_id=e["source"],
                 chunks=e["chunks"],
                 content_hash=e.get("content_hash"),
             )
-            for e in self.storage.scroll_sources()
+            for e in self.storage.scroll_sources(owner=owner)
         ]
 
     # ------------------------------------------------------------------
@@ -90,13 +92,16 @@ class DocumentService:
     # ------------------------------------------------------------------
 
     def ingest_document(
-        self, path: str | Path, source_id: str | None = None
+        self,
+        path: str | Path,
+        source_id: str | None = None,
+        owner: str | None = None,
     ) -> IngestOutcome:
         p = Path(path)
         source_id = source_id or p.name
         content_hash = compute_hash(p.read_bytes())
 
-        existing = self.find_by_source(source_id)
+        existing = self.find_by_source(source_id, owner=owner)
         if existing is not None and existing.content_hash == content_hash:
             return IngestOutcome(
                 source_id=source_id,
@@ -106,12 +111,18 @@ class DocumentService:
             )
 
         chunks = load_document_chunks(p)
-        outcome = self.ingest_chunks(chunks, source_id, content_hash)
+        outcome = self.ingest_chunks(
+            chunks, source_id, content_hash, owner=owner
+        )
         outcome.replaced = existing is not None
         return outcome
 
     def ingest_chunks(
-        self, chunks: list[Chunk], source_id: str, content_hash: str | None = None
+        self,
+        chunks: list[Chunk],
+        source_id: str,
+        content_hash: str | None = None,
+        owner: str | None = None,
     ) -> IngestOutcome:
         from rag_engine.core.embeddings import embed_texts
 
@@ -120,7 +131,7 @@ class DocumentService:
         vectors = embed_texts([c.text for c in chunks])
         ids = [point_id(source_id, c.index) for c in chunks]
         payloads = render_payloads(chunks, source_id, content_hash)
-        self.storage.upsert(ids, vectors, payloads)
+        self.storage.upsert(ids, vectors, payloads, owner=owner)
 
         # Stale cleanup: chunks beyond the new count must not survive
         # (documents that shrank on replacement).
@@ -138,5 +149,5 @@ class DocumentService:
             pages=pages,
         )
 
-    def delete_document(self, source_id: str) -> int:
-        return self.storage.delete_by_source(source_id)
+    def delete_document(self, source_id: str, owner: str | None = None) -> int:
+        return self.storage.delete_by_source(source_id, owner=owner)
