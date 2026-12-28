@@ -201,7 +201,9 @@ async def rag_ingest_pdf_impl(ctx: inngest.Context):
             )
 
         job_id = event_id or deterministic_event_id(source_id, content_hash)
-        record = store.start(job_id, source_id, content_hash)
+        record = store.start(
+            job_id, source_id, content_hash, source_path=str(resolved)
+        )
 
         # Duplicate means: same content AND the index still agrees with
         # the last successful job's chunk count. A lost write (index
@@ -497,6 +499,42 @@ async def list_ingestions(stale_only: bool = False):
             }
             for r in records
         ]
+    }
+
+
+@app.post("/api/ingestions/{job_id}/rerun")
+async def rerun_ingestion(job_id: str):
+    """Recover a stale or failed job: re-run ingestion idempotently.
+
+    Ingestion is at-least-once with idempotent effects, so a rerun
+    heals partial indexes instead of duplicating data.
+    """
+    from rag_engine.core.workflow_state import IngestionStatusStore
+    from rag_engine.security.uploads import UploadValidationError
+
+    store = IngestionStatusStore()
+    record = store.get(job_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Unknown job: {job_id}")
+    if not record.source_path:
+        raise HTTPException(
+            status_code=409,
+            detail="Job has no recorded source path; re-upload the document.",
+        )
+    try:
+        resolved = resolve_ingest_path(record.source_path)
+    except UploadValidationError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail=f"Original file is no longer ingestible: {exc}",
+        ) from exc
+    outcome = get_document_service().ingest_document(str(resolved))
+    store.succeed(job_id, outcome.ingested)
+    return {
+        "job_id": job_id,
+        "ingested": outcome.ingested,
+        "duplicate": outcome.duplicate,
+        "replaced": outcome.replaced,
     }
 
 

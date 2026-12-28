@@ -264,3 +264,27 @@ def test_deterministic_event_id_stability():
 
     assert deterministic_event_id("a", "b") == deterministic_event_id("a", "b")
     assert deterministic_event_id("a", "b") != deterministic_event_id("a", "c")
+
+
+def test_rerun_endpoint_heals_stale_job(client, sample_doc):
+    run_ingest({"pdf_path": str(sample_doc)})
+    listing = client.get("/api/ingestions").json()["ingestions"]
+    job_id = listing[0]["job_id"]
+
+    # Simulate a crash mid-job: mark processing.
+    from rag_engine.core.workflow_state import IngestionStatusStore
+
+    store = IngestionStatusStore()
+    store._load()[job_id].status = "processing"
+    store._load()[job_id].ingested = None
+    store._save()
+
+    response = client.post(f"/api/ingestions/{job_id}/rerun")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ingested"] >= 1
+    assert client.get(f"/api/ingestions/{job_id}").json()["status"] == "indexed"
+
+
+def test_rerun_endpoint_unknown_job_404(client):
+    assert client.post("/api/ingestions/nope/rerun").status_code == 404

@@ -53,6 +53,7 @@ class JobStatus:
 class JobRecord:
     job_id: str
     source_id: str
+    source_path: str | None = None
     content_hash: str | None = None
     status: str = JobStatus.PENDING
     error: str | None = None
@@ -160,19 +161,28 @@ class IngestionStatusStore:
     # lifecycle
     # ------------------------------------------------------------------
 
-    def start(self, job_id: str, source_id: str, content_hash: str | None = None) -> JobRecord:
+    def start(
+        self,
+        job_id: str,
+        source_id: str,
+        content_hash: str | None = None,
+        source_path: str | None = None,
+    ) -> JobRecord:
         """Create or resume a job. Duplicate job ids return the record."""
         records = self._load()
         existing = records.get(job_id)
         if existing is not None:
             existing.attempts += 1
             existing.content_hash = content_hash or existing.content_hash
+            if source_path:
+                existing.source_path = source_path
             if existing.status != JobStatus.INDEXED:
                 existing.status = JobStatus.PROCESSING
             return self._update(existing)
         record = JobRecord(
             job_id=job_id,
             source_id=source_id,
+            source_path=source_path,
             content_hash=content_hash,
             status=JobStatus.PROCESSING,
             attempts=1,
