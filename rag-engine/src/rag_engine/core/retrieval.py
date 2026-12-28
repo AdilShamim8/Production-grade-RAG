@@ -156,10 +156,149 @@ def search_contexts(
                 "contexts": contexts,
                 "sources": sources,
                 "records": ranked_records,
+                "method": "dense+keyword",
             }
 
     return {
         "contexts": raw.get("contexts", [])[: int(top_k)] if isinstance(raw, dict) else [],
         "sources": raw.get("sources", []) if isinstance(raw, dict) else [],
         "records": raw.get("records", [])[: int(top_k)] if isinstance(raw, dict) else [],
+        "method": "raw-dense",
     }
+
+
+# ---------------------------------------------------------------------------
+# Hybrid retrieval: RRF fusion of dense and lexical rankings
+# ---------------------------------------------------------------------------
+
+
+def lexical_overlap(text: str, keywords: list[str]) -> int:
+    """How many query keywords appear in the text (normalized)."""
+    norm = normalize_for_match(text)
+    return sum(1 for kw in keywords if kw in norm)
+
+
+def rrf_fuse(rankings: dict[str, list[str]], k: int = 60) -> dict[str, float]:
+    """Reciprocal-rank-fusion score per candidate text.
+
+    ``rankings`` maps a signal name to its best-first ordering of texts.
+    RRF is rank-based, so signals with incomparable scores (vector
+    cosine vs keyword counts) fuse cleanly.
+    """
+    scores: dict[str, float] = {}
+    for ranking in rankings.values():
+        for rank, text in enumerate(ranking, start=1):
+            scores[text] = scores.get(text, 0.0) + 1.0 / (k + rank)
+    return scores
+
+
+def hybrid_search_contexts(
+    question: str,
+    top_k: int,
+    source_hint: str | None = None,
+    storage=None,
+    candidate_multiplier: int | None = None,
+) -> dict:
+    """Dense candidate superset + lexical ranking fused with RRF.
+
+    Honest scope note: candidates come from the dense retriever, so this
+    improves *ordering* by fusing lexical agreement with vector
+    similarity; it cannot rescue documents the dense retriever missed.
+    The evaluation suite measures exactly this delta (dense vs hybrid).
+    """
+    if storage is None:
+        from rag_engine.core.vector_store import get_qdrant_storage
+
+        storage = get_qdrant_storage()
+
+    settings_multiplier = 4
+    try:
+        from rag_engine.config import get_settings
+
+        settings_multiplier = get_settings().retrieval_search_multiplier
+    except Exception:  # pragma: no cover - config always importable in-app
+        pass
+    multiplier = candidate_multiplier or settings_multiplier
+    limit = min(max(int(top_k) * multiplier, int(top_k)), 50)
+
+    query_vec = embed_query(question)
+    raw = storage.search(query_vec, limit, source=source_hint or None)
+    records = raw.get("records", []) if isinstance(raw, dict) else []
+    if not records:
+        return {"contexts": [], "sources": [], "records": [], "method": "hybrid_rrf"}
+
+    keywords = extract_keywords(question)
+
+    # Dense ranking: Qdrant returns score-ordered results.
+    dense_order = [str(r.get("text", "")) for r in records]
+    # Lexical ranking: keyword overlap, dense score as tiebreak.
+    lexical_order = [
+        str(r.get("text", ""))
+        for r in sorted(
+            records,
+            key=lambda r: (
+                -lexical_overlap(str(r.get("text", "")), keywords),
+                -(r.get("score") or 0.0),
+            ),
+        )
+    ]
+
+    fused = rrf_fuse({"dense": dense_order, "lexical": lexical_order})
+    ordered_records = sorted(
+        records, key=lambda r: -fused.get(str(r.get("text", "")), 0.0)
+    )
+
+    contexts: list[str] = []
+    sources: list[str] = []
+    ranked_records: list[dict] = []
+    seen: set[str] = set()
+    for record in ordered_records:
+        text = str(record.get("text", "")).strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        contexts.append(text)
+        ranked_records.append(record)
+        src = str(record.get("source", ""))
+        if src and src not in sources:
+            sources.append(src)
+        if len(contexts) >= int(top_k):
+            break
+
+    return {
+        "contexts": contexts,
+        "sources": sources,
+        "records": ranked_records,
+        "method": "hybrid_rrf",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Context budgeting
+# ---------------------------------------------------------------------------
+
+
+def apply_context_budget(
+    contexts: list[str], records: list[dict], budget_chars: int | None = None
+) -> tuple[list[str], list[dict], int]:
+    """Trim whole chunks (never partial text) until under the budget.
+
+    Returns (contexts, records, chars_kept). The budget protects the
+    prompt from unbounded growth when top_k is large or chunks are huge.
+    At least one chunk is always kept so empty-context degenerate prompts
+    cannot occur while evidence exists.
+    """
+    if budget_chars is None:
+        from rag_engine.config import get_settings
+
+        budget_chars = get_settings().context_budget_chars
+    kept_contexts: list[str] = []
+    kept_records: list[dict] = []
+    total = 0
+    for context, record in zip(contexts, records):
+        if kept_contexts and total + len(context) > budget_chars:
+            break
+        kept_contexts.append(context)
+        kept_records.append(record)
+        total += len(context)
+    return kept_contexts, kept_records, total
