@@ -23,8 +23,43 @@ from __future__ import annotations
 import hashlib
 import importlib
 import os
+import time
+from functools import lru_cache
 
 import requests
+
+# OpenAI embeddings accept at most 2048 inputs per request; larger
+# corpora must be sliced into batches (a 3000-chunk document used to
+# fail the whole ingestion).
+OPENAI_EMBED_BATCH = 2048
+
+# Transient provider failures worth retrying with backoff.
+_RETRYABLE_NAME_MARKERS = ("connection", "timeout", "ratelimit", "temporarily", "unavailable")
+
+
+def _is_retryable(exc: Exception) -> bool:
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    name = type(exc).__name__.lower()
+    return any(marker in name for marker in _RETRYABLE_NAME_MARKERS)
+
+
+def retry_transient(fn, attempts: int = 3, base_delay_s: float = 0.4):
+    """Retry a callable on transient failures with exponential backoff.
+
+    Authentication/validation errors raise immediately (retrying cannot
+    help); connection/timeout/rate-limit errors back off and retry.
+    """
+    last_exc: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            return fn()
+        except Exception as exc:  # noqa: BLE001 - classified below
+            if not _is_retryable(exc) or attempt == attempts - 1:
+                raise
+            last_exc = exc
+            time.sleep(base_delay_s * (2**attempt))
+    raise last_exc  # pragma: no cover - unreachable
 
 
 def _ollama_headers(api_key: str | None) -> dict[str, str]:
@@ -53,12 +88,29 @@ def hash_embedding(text: str, dim: int) -> list[float]:
     return out
 
 
-def _embed_openai(texts: list[str], model: str, api_key: str) -> list[list[float]]:
+def reset_provider_caches() -> None:
+    """Clear cached provider clients (test/refresh hook)."""
+    _openai_embed_client.cache_clear()
+
+
+@lru_cache(maxsize=4)
+def _openai_embed_client(api_key: str):
+    """Cached client: connection reuse instead of a new client per call."""
     from openai import OpenAI
 
-    client = OpenAI(api_key=api_key)
-    response = client.embeddings.create(model=model, input=texts)
-    return [item.embedding for item in response.data]
+    return OpenAI(api_key=api_key)
+
+
+def _embed_openai(texts: list[str], model: str, api_key: str) -> list[list[float]]:
+    client = _openai_embed_client(api_key)
+    vectors: list[list[float]] = []
+    for start in range(0, len(texts), OPENAI_EMBED_BATCH):
+        batch = texts[start : start + OPENAI_EMBED_BATCH]
+        response = retry_transient(
+            lambda b=batch: client.embeddings.create(model=model, input=b)
+        )
+        vectors.extend(item.embedding for item in response.data)
+    return vectors
 
 
 def _embed_gemini(
