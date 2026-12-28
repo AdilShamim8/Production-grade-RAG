@@ -23,6 +23,7 @@ import inngest.fast_api
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
+from rag_engine.config import get_settings
 from rag_engine.core.documents import DocumentService
 from rag_engine.core.generation import (
     MODE_EXTRACTIVE,
@@ -261,15 +262,6 @@ async def delete_document(source_id: str):
     return {"deleted": deleted, "source_id": source_id}
 
 
-def _query_response_fields(answer_result, sources: list[str], num_contexts: int) -> dict:
-    return {
-        "answer": answer_result.answer,
-        "sources": sources,
-        "num_contexts": num_contexts,
-        "mode": answer_result.mode,
-        "degraded_reason": answer_result.degraded_reason,
-    }
-
 
 @app.post("/api/local-query-context")
 async def local_query_context(payload: LocalQueryRequest):
@@ -290,16 +282,53 @@ async def local_query_context(payload: LocalQueryRequest):
 
 @app.post("/api/local-query-ai")
 async def local_query_ai(payload: LocalQueryRequest):
-    found = search_contexts(
-        payload.question, int(payload.top_k), payload.source_hint
+    from rag_engine.core.citations import (
+        append_extractive_citations,
+        build_citations,
+        citation_prompt,
     )
+    from rag_engine.core.generation import MODE_EXTRACTIVE
+    from rag_engine.core.retrieval import apply_context_budget
+
+    settings = get_settings()
+    if settings.retrieval_strategy == "hybrid":
+        from rag_engine.core.retrieval import hybrid_search_contexts
+
+        found = hybrid_search_contexts(
+            payload.question, int(payload.top_k), payload.source_hint
+        )
+    else:
+        found = search_contexts(
+            payload.question, int(payload.top_k), payload.source_hint
+        )
     contexts = found.get("contexts", [])
-    from rag_engine.core.generation import context_prompt
+    records = found.get("records", [])
+    contexts, records, context_chars = apply_context_budget(contexts, records)
 
     answer_result = generate_answer_with_mode(
-        context_prompt(payload.question, contexts)
+        citation_prompt(payload.question, contexts)
     )
-    return _query_response_fields(answer_result, found.get("sources", []), len(contexts))
+    if answer_result.mode == MODE_EXTRACTIVE:
+        answer, citations = append_extractive_citations(
+            answer_result.answer, contexts, records
+        )
+        citations_payload = [c.model_dump() for c in citations]
+    else:
+        answer = answer_result.answer
+        citations_payload = [
+            c.model_dump() for c in build_citations(answer, contexts, records)
+        ]
+
+    return {
+        "answer": answer,
+        "sources": found.get("sources", []),
+        "num_contexts": len(contexts),
+        "mode": answer_result.mode,
+        "degraded_reason": answer_result.degraded_reason,
+        "retrieval_method": found.get("method", "dense"),
+        "context_chars": context_chars,
+        "citations": citations_payload,
+    }
 
 
 inngest.fast_api.serve(app, inngest_client, [rag_ingest_pdf, rag_query_pdf_ai])

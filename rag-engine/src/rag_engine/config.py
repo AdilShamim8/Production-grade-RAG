@@ -89,6 +89,14 @@ class Settings(BaseSettings):
     # --- Retrieval ---
     retrieval_top_k: int = Field(default=5, ge=1, le=50)
     retrieval_search_multiplier: int = Field(default=4, ge=1)
+    retrieval_strategy: str = Field(
+        default="keyword",
+        description="keyword = dense+keyword ranking (baseline); "
+        "hybrid = dense + lexical fused with RRF",
+    )
+
+    # --- Context budget ---
+    context_budget_chars: int = Field(default=12000, ge=500)
 
     # --- API ---
     api_host: str = "127.0.0.1"
@@ -115,6 +123,19 @@ class Settings(BaseSettings):
     def _validate_embed_provider(cls, v: str) -> str:
         if v not in EMBED_PROVIDERS:
             raise ValueError(f"embed_provider must be one of {EMBED_PROVIDERS}")
+        return v
+
+    @field_validator("retrieval_strategy", mode="before")
+    @classmethod
+    def _lower_strategy(cls, v: str) -> str:
+        return str(v).strip().lower()
+
+    @field_validator("retrieval_strategy")
+    @classmethod
+    def _validate_strategy(cls, v: str) -> str:
+        allowed = ("keyword", "hybrid")
+        if v not in allowed:
+            raise ValueError(f"retrieval_strategy must be one of {allowed}")
         return v
 
     @model_validator(mode="after")

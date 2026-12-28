@@ -96,40 +96,73 @@ class RAGChain:
     # ------------------------------------------------------------------
 
     def query(self, request: QueryRequest) -> QueryResponse:
-        started = time.perf_counter()
-        found = search_contexts(
-            request.question,
-            int(request.top_k),
-            source_hint=request.source_hint,
-            storage=self.storage,
+        from rag_engine.config import get_settings
+        from rag_engine.core.citations import (
+            append_extractive_citations,
+            build_citations,
+            citation_prompt,
         )
+        from rag_engine.core.generation import MODE_EXTRACTIVE
+        from rag_engine.core.retrieval import (
+            apply_context_budget,
+            hybrid_search_contexts,
+        )
+
+        started = time.perf_counter()
+        settings = get_settings()
+        if settings.retrieval_strategy == "hybrid":
+            found = hybrid_search_contexts(
+                request.question,
+                int(request.top_k),
+                source_hint=request.source_hint,
+                storage=self.storage,
+            )
+        else:
+            found = search_contexts(
+                request.question,
+                int(request.top_k),
+                source_hint=request.source_hint,
+                storage=self.storage,
+            )
+        method = str(found.get("method", "dense"))
+
         contexts = found.get("contexts", [])
         records = found.get("records", [])
-        record_by_text = {str(r.get("text", "")): r for r in records}
+        contexts, records, context_chars = apply_context_budget(contexts, records)
 
-        sources = []
-        for text in contexts:
-            record = record_by_text.get(text, {})
-            sources.append(
-                SourceDocument(
-                    content=text,
-                    source=str(record.get("source", "")),
-                    page=record.get("page"),
-                    score=float(record.get("score") or 0.0),
-                    chunk_index=record.get("chunk_index"),
-                )
+        record_by_text = {str(r.get("text", "")): r for r in records}
+        sources = [
+            SourceDocument(
+                content=text,
+                source=str((record_by_text.get(text) or {}).get("source", "")),
+                page=(record_by_text.get(text) or {}).get("page"),
+                score=float((record_by_text.get(text) or {}).get("score") or 0.0),
+                chunk_index=(record_by_text.get(text) or {}).get("chunk_index"),
             )
+            for text in contexts
+        ]
 
         answer_result = generate_answer_with_mode(
-            context_prompt(request.question, contexts)
+            citation_prompt(request.question, contexts)
         )
+        if answer_result.mode == MODE_EXTRACTIVE:
+            answer, citations = append_extractive_citations(
+                answer_result.answer, contexts, records
+            )
+        else:
+            answer = answer_result.answer
+            citations = build_citations(answer, contexts, records)
+
         elapsed_ms = (time.perf_counter() - started) * 1000
         return QueryResponse(
-            answer=answer_result.answer,
+            answer=answer,
             sources=sources,
+            citations=citations,
             num_contexts=len(contexts),
             mode=answer_result.mode,
             degraded_reason=answer_result.degraded_reason,
+            retrieval_method=method,
+            context_chars=context_chars,
             query_time_ms=round(elapsed_ms, 2),
         )
 
