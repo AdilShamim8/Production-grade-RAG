@@ -25,6 +25,29 @@ class FakeInfo:
         self.config = type("CF", (), {"params": params})()
 
 
+def _condition_matches(payload: dict, condition) -> bool:
+    match = getattr(condition, "match", None)
+    if match is not None:
+        return payload.get(condition.key) == match.value
+    rng = getattr(condition, "range", None)
+    if rng is not None:
+        value = payload.get(condition.key)
+        if value is None:
+            return False
+        if rng.gte is not None and value < rng.gte:
+            return False
+        if rng.lte is not None and value > rng.lte:
+            return False
+        return True
+    return True
+
+
+def _filter_matches(payload: dict, flt) -> bool:
+    if flt is None or not getattr(flt, "must", None):
+        return True
+    return all(_condition_matches(payload, c) for c in flt.must)
+
+
 class FakeClient:
     """Minimal QdrantClient double used for unit tests."""
 
@@ -55,30 +78,22 @@ class FakeClient:
         self.payload_indexes.append((collection_name, field_name))
 
     def upsert(self, collection_name, points):
-        self.points.extend(points)
+        # Real Qdrant upsert REPLACES points with the same id; mirror that.
+        by_id = {p.id: p for p in self.points}
+        for p in points:
+            by_id[p.id] = p
+        self.points = list(by_id.values())
 
     def delete(self, collection_name, points_selector):
         self.deleted_selectors.append(points_selector)
-        kept = []
-        for p in self.points:
-            sel = points_selector
-            if sel and sel.must:
-                match = all(
-                    p.payload.get(c.key) == c.match.value for c in sel.must
-                )
-                if not match:
-                    kept.append(p)
-        self.points = kept
+        self.points = [
+            p for p in self.points
+            if not _filter_matches(p.payload, points_selector)
+        ]
 
     def count(self, collection_name, count_filter=None, exact=True):
         self.count_filters.append(count_filter)
-        pts = self.points
-        if count_filter and count_filter.must:
-            pts = [
-                p
-                for p in pts
-                if all(p.payload.get(c.key) == c.match.value for c in count_filter.must)
-            ]
+        pts = [p for p in self.points if _filter_matches(p.payload, count_filter)]
         return type("N", (), {"count": len(pts)})()
 
     def scroll(
@@ -90,23 +105,13 @@ class FakeClient:
         offset=None,
     ):
         self.scrolls.append(scroll_filter)
-        pts = self.points
-        if scroll_filter and scroll_filter.must:
-            pts = [
-                p
-                for p in pts
-                if all(p.payload.get(c.key) == c.match.value for c in scroll_filter.must)
-            ]
+        pts = [
+            p for p in self.points if _filter_matches(p.payload, scroll_filter)
+        ]
         return list(pts), None
 
     def query_points(self, collection_name, query, with_payload=True, limit=5, query_filter=None):
-        pts = self.points
-        if query_filter and query_filter.must:
-            pts = [
-                p
-                for p in pts
-                if all(p.payload.get(c.key) == c.match.value for c in query_filter.must)
-            ]
+        pts = [p for p in self.points if _filter_matches(p.payload, query_filter)]
 
         class R:
             pass
