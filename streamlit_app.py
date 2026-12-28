@@ -730,6 +730,31 @@ def _render_document_manager() -> None:
                 st.error(f"Could not delete {doc['source_id']} (backend unreachable?)")
 
 
+def _render_ingestion_jobs() -> None:
+    """Durable ingestion job status (survives restarts)."""
+    with st.expander("⚙️ Ingestion jobs", expanded=False):
+        try:
+            response = requests.get(
+                f"{_fastapi_base_url()}/api/ingestions", timeout=5
+            )
+            jobs = response.json().get("ingestions", []) if response.ok else []
+        except Exception:
+            jobs = []
+        if not jobs:
+            st.caption("No ingestion jobs recorded yet.")
+            return
+        for job in jobs[:12]:
+            status = job.get("status", "?")
+            icon = {"indexed": "✅", "processing": "⏳", "failed": "❌"}.get(status, "•")
+            line = (
+                f"{icon} `{job.get('source_id', '?')}` — {status}"
+                f" · {job.get('attempts', 1)} attempt(s)"
+            )
+            if job.get("error"):
+                line += f" · {job['error'][:80]}"
+            st.caption(line)
+
+
 # ---------------------------------------------------------------------------
 # Page
 # ---------------------------------------------------------------------------
@@ -738,7 +763,11 @@ st.title("Upload a PDF to Ingest")
 _render_inngest_preflight()
 _render_diagnostics()
 
-uploaded = st.file_uploader("Choose a PDF", type=["pdf"], accept_multiple_files=False)
+uploaded = st.file_uploader(
+    "Choose a document (PDF, TXT or MD)",
+    type=["pdf", "txt", "md"],
+    accept_multiple_files=False,
+)
 
 if uploaded is not None:
     with st.spinner("Validating and saving upload..."):
@@ -823,3 +852,4 @@ with st.form("rag_query_form"):
 
 st.divider()
 _render_document_manager()
+_render_ingestion_jobs()

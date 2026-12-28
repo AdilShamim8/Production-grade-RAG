@@ -33,7 +33,8 @@ def test_visual_identity_preserved(app):
 
 def test_upload_widget_present(app):
     assert any(
-        w.label and "Choose a PDF" in str(w.label) for w in app.get("file_uploader")
+        w.label and "Choose a document" in str(w.label)
+        for w in app.get("file_uploader")
     )
 
 
@@ -46,6 +47,11 @@ def test_query_form_present(app):
 def test_document_manager_section_renders(app):
     subheaders = [el.value for el in app.subheader]
     assert any("Indexed documents" in str(s) for s in subheaders)
+
+
+def test_ingestion_jobs_panel_renders(app):
+    labels = " ".join(str(getattr(w, "label", "")) for w in app.get("expander"))
+    assert "Ingestion jobs" in labels
 
 
 def test_diagnostics_expander_renders(app):
