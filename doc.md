@@ -4,6 +4,19 @@
 
 *A Complete End-to-End Production Tutorial*
 
+> **⚠️ Status correction (2026-12-28).** This walkthrough was written to
+> describe the *intended* design. At commit `9f9ec0c` several statements
+> below were not true of the actual code: the packaged `rag-engine/`
+> implementation could not be imported (broken imports, missing
+> dependencies), its tests all failed, CI had never executed (the workflow
+> file was in a location GitHub Actions does not read), token tracking and
+> latency monitoring were not implemented, and the Docker image installed an
+> empty package. See `docs/audit/gap-register.md` for the verified gap
+> list and `docs/recovery/2026-12-28-phase-zero-recovery-report.md` for the
+> recovery evidence. Claims in this document are being reconciled with the
+> implementation as workstreams land; where this text and the code disagree,
+> the code and the gap register win.
+
 ---
 
 **RAG Engine Product Documentation**
@@ -107,7 +120,7 @@ Most RAG tutorials stop at "it works in a notebook." This project answers what h
 - What happens when a user uploads a 200MB PDF? → **Input validation + streaming chunking**
 - What happens when Qdrant goes down? → **Health checks + graceful degradation + local fallback**
 - What happens when you want to switch from OpenAI to Gemini to Ollama? → **Multi-provider architecture**
-- What does it cost per query? → **Token tracking + latency monitoring**
+- What does it cost per query? → **Token tracking + latency monitoring** *(not implemented at commit 9f9ec0c; delivered by the observability workstream — see `docs/audit/gap-register.md` G-022)*
 
 Let's walk through every single file, line by line.
 
@@ -1012,7 +1025,16 @@ jobs:
       - run: pytest                   # Testing
 ```
 
-Every push and PR automatically runs linting and tests. Broken code never reaches main.
+> **Correction (2026-12-28):** as committed at `9f9ec0c`, this workflow file
+> lived at `rag-engine/.github/workflows/ci.yml`. GitHub Actions only
+> discovers workflows in the repository root `.github/workflows/` directory,
+> so **this CI never executed** — the GitHub API reports zero workflow runs.
+> The claim below that "broken code never reaches main" was therefore not
+> true; in fact every packaged test failed at collection time. The workflow
+> has been relocated to the repository root and made to reflect a runnable
+> pipeline in Workstream A/J.
+
+~~Every push and PR automatically runs linting and tests. Broken code never reaches main.~~ *(Verified false at commit 9f9ec0c — see the correction above; zero CI runs had ever executed.)*
 
 ### 8.4 Makefile
 
