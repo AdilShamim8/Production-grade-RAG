@@ -14,6 +14,7 @@ roots via RAG_ALLOWED_INGEST_DIRS) — G-029.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 from pathlib import Path
@@ -73,32 +74,155 @@ inngest_client = inngest.Inngest(
 
 
 async def rag_ingest_pdf_impl(ctx: inngest.Context):
-    """Durable ingestion: load → chunk → embed+upsert → cleanup stale."""
+    """Durable ingestion with application-level idempotency and status.
 
-    def _load(ctx: inngest.Context) -> RAGChunkAndSrc:
+    Steps (stable ids, each independently retryable):
+      resolve-and-validate — confined path, content hash, job start,
+                             duplicate/tombstone checks (permanent errors
+                             raise NonRetriableError)
+      load-and-chunk       — parsing (permanent on failure)
+      embed-and-upsert     — embedding + upsert (transient on failure)
+      finalize             — stale cleanup + job completion
+    """
+
+    from rag_engine.core.document_loader import Chunk
+    from rag_engine.core.workflow_state import (
+        IngestionStatusStore,
+        JobStatus,
+        classify_error,
+        deterministic_event_id,
+    )
+
+    store = IngestionStatusStore()
+
+    def _validate() -> dict:
         pdf_path = ctx.event.data["pdf_path"]
-        source_id = ctx.event.data.get("source_id", Path(pdf_path).name)
-        resolved = resolve_ingest_path(pdf_path)
-        chunks = _load_chunks_for_ingest(resolved)
-        return RAGChunkAndSrc(chunks=chunks, source_id=source_id)
+        source_id = ctx.event.data.get("source_id") or Path(pdf_path).name
+        event_id = getattr(ctx.event, "id", None) or ""
+        try:
+            resolved = resolve_ingest_path(pdf_path)
+            content_hash = hashlib.sha256(resolved.read_bytes()).hexdigest()
+        except UploadValidationError as exc:
+            record = store.start(event_id or pdf_path, source_id)
+            store.fail(record.job_id, str(exc), permanent=True)
+            raise inngest.NonRetriableError(f"rejected upload: {exc}") from exc
+        except FileNotFoundError as exc:
+            record = store.start(event_id or pdf_path, source_id)
+            store.fail(record.job_id, str(exc), permanent=True)
+            raise inngest.NonRetriableError(f"missing file: {exc}") from exc
 
-    def _upsert(chunks_and_src: RAGChunkAndSrc) -> RAGUpsertResult:
-        from rag_engine.core.document_loader import Chunk
+        if store.is_tombstoned(source_id, content_hash):
+            store.fail(event_id or pdf_path, "document deleted during ingestion", permanent=True)
+            raise inngest.NonRetriableError(
+                f"document {source_id} was deleted while ingestion was active"
+            )
 
+        job_id = event_id or deterministic_event_id(source_id, content_hash)
+        record = store.start(job_id, source_id, content_hash)
+
+        # Duplicate means: same content AND the index still agrees with
+        # the last successful job's chunk count. A lost write (index
+        # shrank since the job succeeded) is NOT a duplicate — the
+        # re-run must heal it.
+        duplicate = False
+        existing = get_document_service().find_by_source(source_id)
+        if (
+            existing is not None
+            and existing.content_hash == content_hash
+            and record.status == JobStatus.INDEXED
+            and existing.chunks == record.ingested
+        ):
+            duplicate = True
+        return {
+            "job_id": job_id,
+            "source_id": source_id,
+            "resolved_path": str(resolved),
+            "content_hash": content_hash,
+            "duplicate": duplicate,
+        }
+
+    def _load_chunks(validation: dict) -> RAGChunkAndSrc:
+        from rag_engine.core.document_loader import load_and_chunk_pdf
+
+        if validation["duplicate"]:
+            return RAGChunkAndSrc(chunks=[], source_id=validation["source_id"])
+        try:
+            chunks = load_and_chunk_pdf(validation["resolved_path"])
+        except Exception as exc:
+            store.fail(validation["job_id"], f"parse failed: {exc}", permanent=True)
+            raise inngest.NonRetriableError(f"parse failed: {exc}") from exc
+        return RAGChunkAndSrc(chunks=chunks, source_id=validation["source_id"])
+
+    def _upsert(validation: dict, chunks_and_src: RAGChunkAndSrc) -> RAGUpsertResult:
+        if validation["source_id"] and store.is_tombstoned(
+            validation["source_id"], validation.get("content_hash")
+        ):
+            store.fail(
+                validation["job_id"],
+                "document deleted during ingestion",
+                permanent=True,
+            )
+            raise inngest.NonRetriableError(
+                f"document {validation['source_id']} deleted before write"
+            )
         service = get_document_service()
         chunks = [
             Chunk(text=text, page=None, index=i)
             for i, text in enumerate(chunks_and_src.chunks)
         ]
-        return _upsert_chunks(service, chunks_and_src.source_id, chunks)
+        try:
+            outcome = service.ingest_chunks(
+                chunks,
+                chunks_and_src.source_id or "",
+                content_hash=validation.get("content_hash"),
+            )
+        except Exception as exc:
+            # Transient by default: the job stays in processing so the
+            # platform retry re-runs idempotent effects and heals.
+            # Permanent errors fail the job and stop platform retries.
+            classification = classify_error(exc)
+            if classification == "permanent":
+                store.fail(
+                    validation["job_id"], f"upsert failed: {exc}", permanent=True
+                )
+                raise inngest.NonRetriableError(str(exc)) from exc
+            store.note_error(validation["job_id"], f"upsert failed (transient): {exc}")
+            raise
+        return RAGUpsertResult(
+            ingested=outcome.ingested,
+            source_id=outcome.source_id,
+            duplicate=False,
+        )
 
+    def _finalize(validation: dict, ingested: RAGUpsertResult) -> dict:
+        store.succeed(validation["job_id"], ingested.ingested)
+        return {
+            "ingested": ingested.ingested,
+            "source_id": ingested.source_id,
+            "duplicate": validation["duplicate"],
+            "content_hash": validation["content_hash"],
+        }
+
+    validation = await ctx.step.run("resolve-and-validate", _validate)
+    if validation["duplicate"]:
+        return {
+            "ingested": 0,
+            "source_id": validation["source_id"],
+            "duplicate": True,
+            "content_hash": validation["content_hash"],
+        }
     chunks_and_src = await ctx.step.run(
-        "load-and-chunk", lambda: _load(ctx), output_type=RAGChunkAndSrc
+        "load-and-chunk", lambda: _load_chunks(validation), output_type=RAGChunkAndSrc
     )
     ingested = await ctx.step.run(
-        "embed-and-upsert", lambda: _upsert(chunks_and_src), output_type=RAGUpsertResult
+        "embed-and-upsert",
+        lambda: _upsert(validation, chunks_and_src),
+        output_type=RAGUpsertResult,
     )
-    return ingested.model_dump()
+    result = await ctx.step.run(
+        "finalize", lambda: _finalize(validation, ingested)
+    )
+    return result
 
 
 rag_ingest_pdf = inngest_client.create_function(
@@ -113,21 +237,6 @@ rag_ingest_pdf = inngest_client.create_function(
         key="event.data.source_id",
     ),
 )(rag_ingest_pdf_impl)
-
-
-def _load_chunks_for_ingest(resolved_path: Path) -> list[str]:
-    from rag_engine.core.document_loader import load_and_chunk_pdf
-
-    return load_and_chunk_pdf(str(resolved_path))
-
-
-def _upsert_chunks(service: DocumentService, source_id: str, chunks) -> RAGUpsertResult:
-    outcome = service.ingest_chunks(chunks, source_id)
-    return RAGUpsertResult(
-        ingested=outcome.ingested,
-        source_id=outcome.source_id,
-        duplicate=outcome.duplicate,
-    )
 
 
 async def rag_query_pdf_ai_impl(ctx: inngest.Context):
@@ -256,10 +365,66 @@ async def get_document(source_id: str):
 
 @app.delete("/api/documents/{source_id}")
 async def delete_document(source_id: str):
-    """Deletion is idempotent; deleted documents stop being retrievable."""
+    """Deletion is idempotent; deleted documents stop being retrievable.
+
+    Also tombstones the source in the ingestion job registry so an
+    in-flight durable ingestion aborts instead of resurrecting the
+    document after deletion.
+    """
+    from rag_engine.core.workflow_state import IngestionStatusStore
+
     service = get_document_service()
+    existing = service.find_by_source(source_id)
     deleted = service.delete_document(source_id)
+    IngestionStatusStore().tombstone(
+        source_id, existing.content_hash if existing else None
+    )
     return {"deleted": deleted, "source_id": source_id}
+
+
+@app.get("/api/ingestions")
+async def list_ingestions(stale_only: bool = False):
+    """Durable ingestion job status (survives restarts)."""
+    from rag_engine.core.workflow_state import IngestionStatusStore
+
+    store = IngestionStatusStore()
+    records = (
+        store.stale_processing() if stale_only else store.list_jobs()
+    )
+    return {
+        "ingestions": [
+            {
+                "job_id": r.job_id,
+                "source_id": r.source_id,
+                "status": r.status,
+                "attempts": r.attempts,
+                "ingested": r.ingested,
+                "error": r.error,
+                "permanent": r.permanent,
+                "updated_at": r.updated_at,
+            }
+            for r in records
+        ]
+    }
+
+
+@app.get("/api/ingestions/{job_id}")
+async def get_ingestion(job_id: str):
+    from rag_engine.core.workflow_state import IngestionStatusStore
+
+    record = IngestionStatusStore().get(job_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Unknown job: {job_id}")
+    return {
+        "job_id": record.job_id,
+        "source_id": record.source_id,
+        "status": record.status,
+        "attempts": record.attempts,
+        "ingested": record.ingested,
+        "error": record.error,
+        "permanent": record.permanent,
+        "updated_at": record.updated_at,
+    }
 
 
 

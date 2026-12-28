@@ -19,6 +19,8 @@ venv/
 # Local data & storage
 /uploads/
 qdrant_storage/
+qdrant_storage_pid_*/
+ingestion_status.json
 
 # IDE & Editor files
 .idea/

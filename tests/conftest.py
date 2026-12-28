@@ -26,6 +26,7 @@ def isolated_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("QDRANT_PATH", str(tmp_path / "qdrant"))
     monkeypatch.setenv("QDRANT_COLLECTION", "root_test_docs")
     monkeypatch.setenv("UPLOADS_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("RAG_STATUS_FILE", str(tmp_path / "status.json"))
     monkeypatch.delenv("RAG_ALLOWED_INGEST_DIRS", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
