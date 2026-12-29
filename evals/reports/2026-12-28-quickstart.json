@@ -1,0 +1,82 @@
+{
+  "kind": "quickstart-evidence",
+  "recorded_at": "2026-12-28T15:44:20.606814+00:00",
+  "steps": [
+    {
+      "status": "PASS",
+      "step": "1. Start local services (embedded Qdrant)",
+      "detail": "embedded Qdrant runs in-process; nothing to install or start"
+    },
+    {
+      "status": "PASS",
+      "step": "2. Upload a synthetic PDF",
+      "detail": "saved quickstart_handbook.pdf (1481 bytes, sanitized, %PDF- verified)"
+    },
+    {
+      "status": "PASS",
+      "step": "3. Ingest and index the document",
+      "detail": "indexed 1 chunks with provenance"
+    },
+    {
+      "status": "PASS",
+      "step": "4. Ask a grounded question",
+      "detail": "grounded answer with honest extractive mode label"
+    },
+    {
+      "status": "PASS",
+      "step": "5. Inspect retrieved evidence",
+      "detail": "evidence chunk with page 1 and score -0.017 retrieved"
+    },
+    {
+      "status": "PASS",
+      "step": "6. Validate citations",
+      "detail": "2 citation(s) valid and present in the answer"
+    },
+    {
+      "status": "PASS",
+      "step": "7. Upload the same document again",
+      "detail": "same bytes re-uploaded"
+    },
+    {
+      "status": "PASS",
+      "step": "8. Confirm duplicate-safe behavior",
+      "detail": "duplicate detected; nothing re-embedded"
+    },
+    {
+      "status": "PASS",
+      "step": "9. Replace the document",
+      "detail": "replacement indexed (1 chunks)"
+    },
+    {
+      "status": "PASS",
+      "step": "10. Confirm updated retrieval",
+      "detail": "new value retrievable; old value absent"
+    },
+    {
+      "status": "PASS",
+      "step": "11. Delete the document",
+      "detail": "all points removed"
+    },
+    {
+      "status": "PASS",
+      "step": "12. Confirm it is no longer retrievable",
+      "detail": "zero contexts; canonical abstention returned"
+    },
+    {
+      "status": "PASS",
+      "step": "13. Simulate a provider failure",
+      "detail": "labeled fallback (ollama generation failed: HTTPConnectionPool(host='127.0.0.1\u2026) \u2014 evidence still served, honestly degraded"
+    },
+    {
+      "status": "PASS",
+      "step": "14. Verify transparent recovery/fallback",
+      "detail": "covered in step 13"
+    },
+    {
+      "status": "PASS",
+      "step": "15. Run the evaluation suite",
+      "detail": "retrieval + answer eval suites executed with real measurements"
+    }
+  ],
+  "all_passed": true
+}

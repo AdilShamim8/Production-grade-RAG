@@ -1,0 +1,35 @@
+{
+  "kind": "load-test",
+  "recorded_at": "2026-12-28T15:30:44.774011+00:00",
+  "configuration": {
+    "providers": "local hash embeddings + extractive answering",
+    "storage": "embedded qdrant (in-process)",
+    "documents": 6,
+    "threads": 4,
+    "scope": "single-process in-process baseline; measures app overhead ceiling, not deployed capacity"
+  },
+  "queries": {
+    "n": 120,
+    "count": 120,
+    "mean_ms": 51.42,
+    "p50_ms": 51.85,
+    "p90_ms": 62.8,
+    "p95_ms": 64.45,
+    "p99_ms": 74.8,
+    "max_ms": 76.83,
+    "errors": 0,
+    "throughput_per_s": 77.09
+  },
+  "ingests": {
+    "n": 20,
+    "count": 20,
+    "mean_ms": 4.51,
+    "p50_ms": 4.51,
+    "p90_ms": 4.71,
+    "p95_ms": 4.77,
+    "p99_ms": 4.77,
+    "max_ms": 4.77,
+    "errors": 0,
+    "note": "duplicate-safe: content-hash detection short-circuits re-ingestions of identical bytes"
+  }
+}

@@ -1,16 +1,37 @@
+"""Streamlit UI for the Production-grade RAG app.
+
+Preserves the original visual identity (page title, icon, centered
+layout, Model Settings sidebar, Inngest preflight diagnostics, dual
+Inngest/local execution modes) while adding the product capabilities
+built in this mission:
+
+- safe uploads (sanitized filenames, size limit, PDF magic bytes)
+- duplicate-safe ingestion feedback (duplicate / replaced indicators)
+- document management (list, delete) with retrieval exclusion proof
+- a retrieval inspector: evidence chunks with scores and pages,
+  validated citations, answer-mode badges (model / extractive /
+  fallback), latency and context budget telemetry
+- honest degraded-mode labeling everywhere (a fallback answer is never
+  presented as a model answer)
+"""
+
+from __future__ import annotations
+
 import asyncio
+import hashlib
 import json
 import os
-from pathlib import Path
 import time
 import uuid
+from pathlib import Path
 
 import inngest
 import requests
 import streamlit as st
 from dotenv import load_dotenv, set_key
-from data_loader import load_and_chunk_pdf, embed_texts
-from vector_db import get_qdrant_storage
+from rag_engine.security.uploads import save_upload
+
+import engine_bootstrap  # noqa: F401  (makes rag_engine importable)
 
 load_dotenv()
 ENV_FILE = Path(".env").resolve()
@@ -21,6 +42,11 @@ if os.getenv("OLLAMA_API_KEY"):
     os.environ.setdefault("LLM_PROVIDER", "ollama")
     os.environ.setdefault("EMBED_PROVIDER", "ollama")
     os.environ.setdefault("OLLAMA_BASE_URL", "https://api.ollama.com")
+
+
+# ---------------------------------------------------------------------------
+# Settings sidebar (visual identity preserved from the original app)
+# ---------------------------------------------------------------------------
 
 
 def _save_env(key: str, value: str) -> None:
@@ -209,6 +235,11 @@ def _render_model_settings() -> None:
 _render_model_settings()
 
 
+# ---------------------------------------------------------------------------
+# Backend helpers (dual-mode preserved)
+# ---------------------------------------------------------------------------
+
+
 @st.cache_resource
 def get_inngest_client() -> inngest.Inngest:
     return inngest.Inngest(
@@ -219,12 +250,14 @@ def get_inngest_client() -> inngest.Inngest:
 
 
 def save_uploaded_pdf(file) -> Path:
-    uploads_dir = Path("uploads")
-    uploads_dir.mkdir(parents=True, exist_ok=True)
-    file_path = uploads_dir / file.name
-    file_bytes = file.getbuffer()
-    file_path.write_bytes(file_bytes)
-    return file_path
+    """Safe upload: sanitized filename, size limit, PDF magic bytes."""
+    return save_upload(file.getbuffer(), file.name)
+
+
+def _content_event_id(path: Path) -> str:
+    """Deterministic event id: same bytes -> same platform event."""
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"ingest:{path.name}:{digest}"))
 
 
 def _source_hint() -> str | None:
@@ -239,6 +272,7 @@ async def send_rag_ingest_event(pdf_path: Path) -> None:
     await client.send(
         inngest.Event(
             name="rag/ingest_pdf",
+            id=_content_event_id(pdf_path),
             data={
                 "pdf_path": str(pdf_path.resolve()),
                 "source_id": pdf_path.name,
@@ -278,7 +312,7 @@ def _is_send_events_error(exc: Exception) -> bool:
     return exc.__class__.__name__ == "SendEventsError"
 
 
-def _run_ingest_locally(pdf_path: Path) -> int:
+def _run_ingest_locally(pdf_path: Path) -> dict:
     backend_payload = _post_backend_json(
         "/api/local-ingest",
         {
@@ -287,16 +321,22 @@ def _run_ingest_locally(pdf_path: Path) -> int:
         },
         timeout=120,
     )
-    if isinstance(backend_payload, dict) and isinstance(backend_payload.get("ingested"), int):
-        return int(backend_payload["ingested"])
+    if isinstance(backend_payload, dict) and "ingested" in backend_payload:
+        return backend_payload
 
-    chunks = load_and_chunk_pdf(str(pdf_path.resolve()))
-    vectors = embed_texts(chunks)
-    source_id = pdf_path.name
-    ids = [str(uuid.uuid5(uuid.NAMESPACE_URL, f"{source_id}:{i}")) for i in range(len(chunks))]
-    payloads = [{"source": source_id, "text": chunks[i]} for i in range(len(chunks))]
-    get_qdrant_storage().upsert(ids, vectors, payloads)
-    return len(chunks)
+    # Backend down: run in-process via the engine (identical logic).
+    from rag_engine.core.documents import DocumentService
+
+    from vector_db import get_qdrant_storage
+
+    service = DocumentService(storage=get_qdrant_storage())
+    outcome = service.ingest_document(str(pdf_path.resolve()), pdf_path.name)
+    return {
+        "ingested": outcome.ingested,
+        "source_id": outcome.source_id,
+        "duplicate": outcome.duplicate,
+        "replaced": outcome.replaced,
+    }
 
 
 def _run_query_locally(question: str, top_k: int, source_hint: str | None = None) -> dict:
@@ -310,30 +350,21 @@ def _run_query_locally(question: str, top_k: int, source_hint: str | None = None
         timeout=120,
     )
     if isinstance(backend_payload, dict) and "answer" in backend_payload:
-        return {
-            "answer": backend_payload.get("answer", ""),
-            "sources": backend_payload.get("sources", []),
-            "num_contexts": int(backend_payload.get("num_contexts", 0)),
-        }
+        return backend_payload
 
-    query_vec = embed_texts([question])[0]
-    found = get_qdrant_storage().search(query_vec, top_k)
-    context_block = "\n\n".join(f"- {chunk}" for chunk in found["contexts"])
-    user_content = (
-        "Use the following context to answer the question.\n\n"
-        f"Context:\n{context_block}\n\n"
-        f"Question: {question}\n"
-        "Answer concisely using the context above."
-    )
+    # Backend down: in-process query through the engine.
+    from rag_engine.core.generation import context_prompt, generate_answer_with_mode
+    from rag_engine.core.retrieval import search_contexts
 
-    # Reuse the provider-aware generator configured in main.py.
-    from main import generate_answer
-
-    answer = generate_answer(user_content)
+    found = search_contexts(question, int(top_k), source_hint)
+    contexts = found.get("contexts", [])
+    answer_result = generate_answer_with_mode(context_prompt(question, contexts))
     return {
-        "answer": answer,
-        "sources": found["sources"],
-        "num_contexts": len(found["contexts"]),
+        "answer": answer_result.answer,
+        "sources": found.get("sources", []),
+        "num_contexts": len(contexts),
+        "mode": answer_result.mode,
+        "degraded_reason": answer_result.degraded_reason,
     }
 
 
@@ -348,23 +379,18 @@ def _run_query_context_only(question: str, top_k: int, source_hint: str | None =
         timeout=60,
     )
     if isinstance(backend_payload, dict) and "answer" in backend_payload:
-        return {
-            "answer": backend_payload.get("answer", ""),
-            "sources": backend_payload.get("sources", []),
-            "num_contexts": int(backend_payload.get("num_contexts", 0)),
-        }
+        return backend_payload
 
-    query_vec = embed_texts([question])[0]
-    found = get_qdrant_storage().search(query_vec, top_k)
+    from rag_engine.core.generation import evidence_only_answer
+    from rag_engine.core.retrieval import search_contexts
+
+    found = search_contexts(question, int(top_k), source_hint)
     contexts = found.get("contexts", [])
-    if not contexts:
-        answer = "I could not find relevant context in indexed documents for this question."
-    else:
-        answer = f"Based on retrieved context: {contexts[0][:900]}"
     return {
-        "answer": answer,
+        "answer": evidence_only_answer(question, contexts),
         "sources": found.get("sources", []),
         "num_contexts": len(contexts),
+        "mode": "extractive",
     }
 
 
@@ -473,17 +499,14 @@ def _pick_best_run(runs: list[dict]) -> dict:
 
     terminal_statuses = {"completed", "succeeded", "success", "finished", "failed", "cancelled", "canceled", "errored", "error"}
 
-    # Prefer run with output first.
     for run in runs:
         if _extract_run_output(run):
             return run
 
-    # Prefer terminal run if available.
     for run in runs:
         if _normalized_status(run.get("status")) in terminal_statuses:
             return run
 
-    # Fallback to first run returned by API.
     return runs[0]
 
 
@@ -502,11 +525,9 @@ def wait_for_run_output(event_id: str, timeout_s: float | None = None, poll_inte
             if status:
                 last_status = status
 
-            # Check for failure immediately.
             if status in {"failed", "cancelled", "canceled", "errored", "error"}:
                 raise RuntimeError(f"Function run {status}")
 
-            # Some Inngest responses may populate output before terminal status.
             output = _extract_run_output(run)
             if output and isinstance(output, dict) and output.get("answer"):
                 return output
@@ -521,19 +542,245 @@ def wait_for_run_output(event_id: str, timeout_s: float | None = None, poll_inte
         time.sleep(poll_interval_s)
 
 
+# ---------------------------------------------------------------------------
+# Rendering helpers: honest mode badges and evidence inspection
+# ---------------------------------------------------------------------------
+
+
+def _render_mode_badge(output: dict) -> None:
+    mode = output.get("mode", "model")
+    if mode == "model":
+        st.caption("🟢 Answer mode: model")
+    elif mode == "extractive":
+        st.caption("🟡 Answer mode: extractive (deterministic evidence quoting — not a model answer)")
+    else:
+        reason = output.get("degraded_reason") or "provider failure"
+        st.caption(f"🔴 Answer mode: fallback ({reason})")
+
+
+def _render_citations(output: dict) -> None:
+    citations = output.get("citations") or []
+    if not citations:
+        return
+    with st.expander(f"Citations ({len(citations)} validated)", expanded=False):
+        for c in citations:
+            marker = c.get("marker")
+            state = "✅" if c.get("valid", True) else "⚠️ invalid"
+            page = f", page {c.get('page')}" if c.get("page") else ""
+            st.markdown(
+                f"**[{marker}]** {state} — `{c.get('source', 'unknown')}`{page}"
+            )
+            if c.get("snippet"):
+                st.text(c["snippet"][:260])
+
+
+def _render_evidence_inspector(question: str, top_k: int, source_hint: str | None = None) -> None:
+    """Show the retrieved chunks with scores and provenance."""
+    with st.expander("🔍 Inspect retrieved evidence", expanded=False):
+        try:
+            from rag_engine.core.embeddings import embed_query
+
+            from vector_db import get_qdrant_storage
+
+            storage = get_qdrant_storage()
+            query_vec = embed_query(question)
+            raw = storage.search(query_vec, int(top_k))
+            records = raw.get("records", [])
+            if not records:
+                st.info("No evidence retrieved for this question (this is why the answerer abstains).")
+                return
+            for r in records:
+                score = r.get("score")
+                page = f" · page {r.get('page')}" if r.get("page") else ""
+                st.markdown(
+                    f"**`{r.get('source', 'unknown')}`{page}** · chunk {r.get('chunk_index')}"
+                    f" · score {score if score is not None else 'n/a'}"
+                )
+                st.text((r.get("text") or "")[:400])
+        except Exception as exc:  # noqa: BLE001 - inspector must not break answers
+            st.caption(f"Evidence inspector unavailable: {exc}")
+
+
+def _render_telemetry(output: dict) -> None:
+    latency = output.get("latency_ms") or {}
+    if latency:
+        parts = [f"{k}: {v} ms" for k, v in latency.items() if v is not None]
+        if parts:
+            st.caption("Query latency — " + " · ".join(parts))
+    if output.get("context_chars") is not None:
+        st.caption(f"Context budget used: {output.get('context_chars')} chars")
+    if output.get("retrieval_method"):
+        st.caption(f"Retrieval method: {output['retrieval_method']}")
+
+
+def _render_answer(output: dict) -> None:
+    st.subheader("Answer")
+    st.write(output.get("answer", "") or "(No answer)")
+    _render_mode_badge(output)
+    _render_citations(output)
+    _render_telemetry(output)
+    sources = output.get("sources", [])
+    if sources:
+        st.caption("Sources")
+        for s in sources:
+            st.write(f"- {s}")
+
+
+def _render_ingest_feedback(payload: dict, name: str) -> None:
+    if payload.get("duplicate"):
+        st.success(
+            f"Already indexed — identical content detected for {name} "
+            f"({payload.get('ingested')} chunks). Nothing re-embedded."
+        )
+    else:
+        message = f"Ingested {payload.get('ingested')} chunks from {name}."
+        if payload.get("replaced"):
+            message += " (replaced an earlier version; stale fragments removed)"
+        if payload.get("stale_deleted"):
+            message += f" · {payload['stale_deleted']} stale chunk(s) cleaned"
+        st.success(message)
+
+
+# ---------------------------------------------------------------------------
+# Diagnostics panel
+# ---------------------------------------------------------------------------
+
+
+def _render_diagnostics() -> None:
+    with st.expander("🩺 System diagnostics", expanded=False):
+        backend_health = None
+        try:
+            response = requests.get(f"{_fastapi_base_url()}/api/health", timeout=2)
+            if response.ok:
+                backend_health = response.json()
+        except Exception:
+            backend_health = None
+
+        if backend_health:
+            status = backend_health.get("status")
+            icon = "🟢" if status == "healthy" else "🟠"
+            st.markdown(
+                f"{icon} **Backend**: {status} · storage "
+                f"{backend_health.get('storage', {}).get('mode', '?')} · "
+                f"{backend_health.get('storage', {}).get('documents', 0)} indexed points"
+            )
+            st.caption(
+                f"Embeddings: {backend_health.get('embed_provider')} "
+                f"({backend_health.get('embed_dim')}-d) · LLM: {backend_health.get('llm_provider')}"
+            )
+        else:
+            st.markdown("🟡 **Backend**: not reachable (in-process local mode active)")
+
+        mode = "Inngest workflow" if _inngest_enabled() else "Local"
+        version = (backend_health or {}).get("version", "0.2.0")
+        st.caption(f"Execution mode: {mode} · version {version}")
+
+
+# ---------------------------------------------------------------------------
+# Document manager
+# ---------------------------------------------------------------------------
+
+
+def _list_documents() -> list[dict]:
+    try:
+        response = requests.get(f"{_fastapi_base_url()}/api/documents", timeout=5)
+        if response.ok:
+            return response.json().get("documents", [])
+    except Exception:
+        pass
+    try:
+        from rag_engine.core.documents import DocumentService
+
+        from vector_db import get_qdrant_storage
+
+        return [
+            {"source_id": d.source_id, "chunks": d.chunks, "content_hash": d.content_hash}
+            for d in DocumentService(storage=get_qdrant_storage()).list_documents()
+        ]
+    except Exception:
+        return []
+
+
+def _delete_document(source_id: str) -> bool:
+    try:
+        response = requests.delete(
+            f"{_fastapi_base_url()}/api/documents/{source_id}", timeout=10
+        )
+        return response.ok
+    except Exception:
+        return False
+
+
+def _render_document_manager() -> None:
+    st.subheader("Indexed documents")
+    docs = _list_documents()
+    if not docs:
+        st.caption("No documents indexed yet. Upload one above.")
+        return
+    for doc in docs:
+        col1, col2, col3 = st.columns([5, 2, 1])
+        col1.write(doc.get("source_id", "?"))
+        col2.caption(f"{doc.get('chunks', '?')} chunks")
+        if col3.button("Delete", key=f"del_{doc.get('source_id')}"):
+            if _delete_document(doc["source_id"]):
+                st.success(f"Deleted {doc['source_id']} — excluded from retrieval from now on.")
+                time.sleep(0.4)
+                st.rerun()
+            else:
+                st.error(f"Could not delete {doc['source_id']} (backend unreachable?)")
+
+
+def _render_ingestion_jobs() -> None:
+    """Durable ingestion job status (survives restarts)."""
+    with st.expander("⚙️ Ingestion jobs", expanded=False):
+        try:
+            response = requests.get(
+                f"{_fastapi_base_url()}/api/ingestions", timeout=5
+            )
+            jobs = response.json().get("ingestions", []) if response.ok else []
+        except Exception:
+            jobs = []
+        if not jobs:
+            st.caption("No ingestion jobs recorded yet.")
+            return
+        for job in jobs[:12]:
+            status = job.get("status", "?")
+            icon = {"indexed": "✅", "processing": "⏳", "failed": "❌"}.get(status, "•")
+            line = (
+                f"{icon} `{job.get('source_id', '?')}` — {status}"
+                f" · {job.get('attempts', 1)} attempt(s)"
+            )
+            if job.get("error"):
+                line += f" · {job['error'][:80]}"
+            st.caption(line)
+
+
+# ---------------------------------------------------------------------------
+# Page
+# ---------------------------------------------------------------------------
+
 st.title("Upload a PDF to Ingest")
 _render_inngest_preflight()
-uploaded = st.file_uploader("Choose a PDF", type=["pdf"], accept_multiple_files=False)
+_render_diagnostics()
+
+uploaded = st.file_uploader(
+    "Choose a document (PDF, TXT or MD)",
+    type=["pdf", "txt", "md"],
+    accept_multiple_files=False,
+)
 
 if uploaded is not None:
-    with st.spinner("Uploading and triggering ingestion..."):
-        path = save_uploaded_pdf(uploaded)
+    with st.spinner("Validating and saving upload..."):
+        try:
+            path = save_uploaded_pdf(uploaded)
+        except Exception as exc:  # noqa: BLE001 - surfaced to the user
+            st.error(f"Upload rejected: {exc}")
+            st.stop()
         st.session_state["last_uploaded_source"] = path.name
         if not _inngest_enabled():
             try:
-                ingested = _run_ingest_locally(path)
-                st.success(f"Ingested locally: {ingested} chunks from {path.name}")
-                st.caption("Inngest is disabled by config.")
+                payload = _run_ingest_locally(path)
+                _render_ingest_feedback(payload, path.name)
             except Exception as local_exc:
                 st.error(f"Local ingestion failed: {local_exc}")
                 st.info(_local_fallback_help())
@@ -542,13 +789,13 @@ if uploaded is not None:
             asyncio.run(send_rag_ingest_event(path))
             time.sleep(0.3)
             st.success(f"Triggered ingestion for: {path.name}")
-            st.caption("You can upload another PDF if you like.")
+            st.caption("Duplicate uploads are detected by content hash — identical bytes are skipped.")
         except Exception as exc:
             if _is_send_events_error(exc):
                 st.warning(_send_error_message(exc))
                 try:
-                    ingested = _run_ingest_locally(path)
-                    st.success(f"Inngest unavailable. Ingested locally: {ingested} chunks from {path.name}")
+                    payload = _run_ingest_locally(path)
+                    _render_ingest_feedback(payload, path.name)
                 except Exception as local_exc:
                     st.error(f"Local ingestion failed: {local_exc}")
                     st.info(_local_fallback_help())
@@ -569,13 +816,8 @@ with st.form("rag_query_form"):
             if not _inngest_enabled():
                 try:
                     output = _run_query_locally(question.strip(), int(top_k), source_hint=source_hint)
-                    st.subheader("Answer")
-                    st.write(output.get("answer", "") or "(No answer)")
-                    sources = output.get("sources", [])
-                    if sources:
-                        st.caption("Sources")
-                        for s in sources:
-                            st.write(f"- {s}")
+                    _render_answer(output)
+                    _render_evidence_inspector(question.strip(), int(top_k), source_hint)
                 except Exception as local_exc:
                     st.error(f"Local query failed: {local_exc}")
                     st.info(_local_fallback_help())
@@ -583,28 +825,15 @@ with st.form("rag_query_form"):
             try:
                 event_id = asyncio.run(send_rag_query_event(question.strip(), int(top_k), source_hint=source_hint))
                 output = wait_for_run_output(event_id)
-                answer = output.get("answer", "")
-                sources = output.get("sources", [])
-
-                st.subheader("Answer")
-                st.write(answer or "(No answer)")
-                if sources:
-                    st.caption("Sources")
-                    for s in sources:
-                        st.write(f"- {s}")
+                _render_answer(output)
+                _render_evidence_inspector(question.strip(), int(top_k), source_hint)
             except requests.RequestException as exc:
                 st.error(f"Failed to read Inngest run output: {exc}")
             except (TimeoutError, RuntimeError) as exc:
                 st.warning(f"{exc}. Falling back to context-only retrieval mode.")
                 try:
                     output = _run_query_context_only(question.strip(), int(top_k), source_hint=source_hint)
-                    st.subheader("Answer")
-                    st.write(output.get("answer", "") or "(No answer)")
-                    sources = output.get("sources", [])
-                    if sources:
-                        st.caption("Sources")
-                        for s in sources:
-                            st.write(f"- {s}")
+                    _render_answer(output)
                 except Exception as local_exc:
                     st.error(f"Context-only fallback failed: {local_exc}")
                     st.info(_local_fallback_help())
@@ -613,16 +842,14 @@ with st.form("rag_query_form"):
                     st.warning(_send_error_message(exc))
                     try:
                         output = _run_query_locally(question.strip(), int(top_k), source_hint=source_hint)
-                        st.subheader("Answer")
-                        st.write(output.get("answer", "") or "(No answer)")
-                        sources = output.get("sources", [])
-                        if sources:
-                            st.caption("Sources")
-                            for s in sources:
-                                st.write(f"- {s}")
+                        _render_answer(output)
+                        _render_evidence_inspector(question.strip(), int(top_k), source_hint)
                     except Exception as local_exc:
                         st.error(f"Local query failed: {local_exc}")
                         st.info(_local_fallback_help())
                 else:
                     st.error(f"Unexpected query error: {exc}")
 
+st.divider()
+_render_document_manager()
+_render_ingestion_jobs()

@@ -1,311 +1,337 @@
+"""Root application: FastAPI + Inngest functions for the RAG pipeline.
+
+Consolidated architecture (gap G-028): business logic — retrieval ranking,
+provider generation, embeddings, storage, document lifecycle — now lives
+once in the ``rag_engine`` package; this module composes it into the
+root app's endpoints and durable workflows. Existing endpoints keep their
+contracts; new capabilities: document listing, deletion, duplicate-safe
+ingestion, confined ingest paths, and honest answer-mode labels.
+
+Security posture: single-user local application by default. Ingest paths
+must resolve inside the uploads directory (or explicitly allowlisted
+roots via RAG_ALLOWED_INGEST_DIRS) — G-029.
+"""
+
+from __future__ import annotations
+
+import hashlib
 import logging
-from fastapi import FastAPI
+import os
+from pathlib import Path
+
 import inngest
 import inngest.fast_api
 from dotenv import load_dotenv
-import uuid
-import os
-import datetime
-import requests
-import importlib
-import re
-from openai import OpenAI
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from data_loader import load_and_chunk_pdf, embed_texts
-from vector_db import get_qdrant_storage
-from custom_types import RAGSearchResult, RAGUpsertResult, RAGChunkAndSrc
+from rag_engine.config import get_settings
+from rag_engine.core.documents import DocumentService
+from rag_engine.core.generation import (
+    MODE_EXTRACTIVE,
+    generate_answer_with_mode,
+)
+from rag_engine.core.retrieval import search_contexts
+from rag_engine.models.schemas import (
+    RAGChunkAndSrc,
+    RAGSearchResult,
+    RAGUpsertResult,
+)
+from rag_engine.observability.metrics import metrics
+from rag_engine.security.uploads import UploadValidationError, resolve_confined_path
 
+import engine_bootstrap  # noqa: F401  (sys.path side effect)
 
 load_dotenv()
 
-_STOPWORDS = {
-    "the", "a", "an", "and", "or", "of", "to", "for", "in", "on", "at", "by", "from", "with",
-    "is", "are", "was", "were", "be", "as", "this", "that", "it", "about", "tell", "me", "all",
-    "your", "you", "their", "my", "our", "resume", "pdf",
-}
+logger = logging.getLogger("uvicorn")
+
+import time as _time_mod  # noqa: E402
+
+_PROCESS_START = _time_mod.time()
 
 
-def _ollama_headers() -> dict[str, str]:
-    api_key = os.getenv("OLLAMA_API_KEY")
-    if not api_key:
-        return {}
-    return {"Authorization": f"Bearer {api_key}"}
+def _extra_ingest_dirs() -> list[str]:
+    raw = os.getenv("RAG_ALLOWED_INGEST_DIRS", "")
+    return [d.strip() for d in raw.split(",") if d.strip()]
 
 
-def _get_llm_config() -> tuple[str, str, str, str, str, str]:
-    provider = os.getenv("LLM_PROVIDER", "openai").lower()
-    openai_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-    gemini_model = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
-    claude_model = os.getenv("CLAUDE_MODEL", "claude-3-5-sonnet-latest")
-    ollama_model = os.getenv("OLLAMA_MODEL", "llama3.1")
-    ollama_base_url = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
-    return provider, openai_model, gemini_model, claude_model, ollama_model, ollama_base_url
+def resolve_ingest_path(requested: str) -> Path:
+    """Confine ingest paths to the uploads dir + allowlisted roots."""
+    return resolve_confined_path(requested, extra_dirs=_extra_ingest_dirs())
 
 
-def _compact_spaced_letters(text: str) -> str:
-    # Converts OCR-style spaced words like "A c h i e v e d" -> "Achieved".
-    return re.sub(r"\b(?:[A-Za-z]\s+){2,}[A-Za-z]\b", lambda m: m.group(0).replace(" ", ""), text)
+def get_request_owner(request: Request) -> str:
+    """Owner identity for document scoping.
+
+    Default posture is single-user (owner "local"). A deployment behind
+    an authenticating proxy can set RAG_TRUSTED_OWNER_HEADER to read the
+    trusted identity header; client-supplied values are otherwise
+    ignored — identities never come from arbitrary client claims.
+    """
+    header = os.getenv("RAG_TRUSTED_OWNER_HEADER", "").strip()
+    if header:
+        value = request.headers.get(header, "").strip()
+        if value:
+            return value
+    return "local"
 
 
-def _normalize_for_match(text: str) -> str:
-    compact = _compact_spaced_letters(text).lower()
-    return re.sub(r"[^a-z0-9]+", " ", compact).strip()
-
-
-def _extract_keywords(question: str) -> list[str]:
-    tokens = [t for t in _normalize_for_match(question).split() if len(t) >= 3 and t not in _STOPWORDS]
-    ordered_unique: list[str] = []
-    seen: set[str] = set()
-    for token in tokens:
-        if token not in seen:
-            seen.add(token)
-            ordered_unique.append(token)
-    return ordered_unique
-
-
-def _is_skill_question(question: str) -> bool:
-    q = _normalize_for_match(question)
-    markers = ("skill", "skills", "tech", "technology", "stack", "tool", "tools", "experience", "expertise")
-    return any(marker in q for marker in markers)
-
-
-def _rank_records(question: str, records: list[dict], top_k: int) -> tuple[list[str], list[str]]:
-    if not records:
-        return [], []
-
-    keywords = _extract_keywords(question)
-    is_skill = _is_skill_question(question)
-
-    def _score(record: dict) -> float:
-        text_norm = _normalize_for_match(str(record.get("text", "")))
-        overlap = sum(1 for kw in keywords if kw in text_norm)
-        skill_bonus = 0
-        if is_skill and any(marker in text_norm for marker in ("skill", "skills", "technical", "technology", "stack", "tool", "experience")):
-            skill_bonus = 3
-        vector_score = float(record.get("score") or 0.0)
-        return (overlap * 5.0) + skill_bonus + vector_score
-
-    ranked = sorted(
-        list(enumerate(records)),
-        key=lambda item: (_score(item[1]), -item[0]),
-        reverse=True,
+def _install_security_middleware(app: FastAPI) -> None:
+    from rag_engine.observability.logging import (
+        configure_logging,
+        set_request_id,
     )
+    from rag_engine.security.rate_limit import limiter_from_env
 
-    selected_contexts: list[str] = []
-    selected_sources: list[str] = []
-    seen_contexts: set[str] = set()
+    configure_logging(level=os.getenv("LOG_LEVEL", "INFO"))
+    limiter = limiter_from_env()
 
-    for _, record in ranked:
-        text = _compact_spaced_letters(str(record.get("text", "")).strip())
-        source = str(record.get("source", "")).strip()
-        if not text or text in seen_contexts:
-            continue
-        seen_contexts.add(text)
-        selected_contexts.append(text)
-        if source and source not in selected_sources:
-            selected_sources.append(source)
-        if len(selected_contexts) >= top_k:
-            break
+    @app.middleware("http")
+    async def request_context_middleware(request: Request, call_next):
+        import uuid as _uuid
 
-    return selected_contexts, selected_sources
-
-
-def _evidence_only_answer(question: str, contexts: list[str]) -> str:
-    cleaned = [_compact_spaced_letters(c.strip()) for c in contexts if c and c.strip()]
-    if not cleaned:
-        return "I don't know based on provided documents."
-
-    keywords = _extract_keywords(question)
-    is_skill = _is_skill_question(question)
-    scored: list[tuple[float, str]] = []
-    for chunk in cleaned:
-        norm = _normalize_for_match(chunk)
-        overlap = sum(1 for kw in keywords if kw in norm)
-        marker_bonus = 0
-        if is_skill and any(marker in norm for marker in ("skill", "skills", "experience", "python", "machine", "llm", "ai", "tool", "framework")):
-            marker_bonus = 1
-        scored.append(((overlap * 3.0) + marker_bonus, chunk))
-
-    scored.sort(key=lambda item: item[0], reverse=True)
-    snippets: list[str] = []
-    for score, chunk in scored:
-        if score <= 0 and snippets:
-            continue
-        snippet = chunk.replace("\n", " ").strip()[:220]
-        if snippet and snippet not in snippets:
-            snippets.append(snippet)
-        if len(snippets) >= 4:
-            break
-
-    if not snippets:
-        snippets = [cleaned[0].replace("\n", " ").strip()[:220]]
-
-    bullet_lines = "\n".join(f"- {s}" for s in snippets)
-    if is_skill:
-        return (
-            "I am using strict evidence-only mode. I can only report skills explicitly present in retrieved context:\n"
-            f"{bullet_lines}"
+        request_id = request.headers.get("X-Request-ID") or str(
+            _uuid.uuid4()
         )
-    return f"I am using strict evidence-only mode. Relevant evidence:\n{bullet_lines}"
-
-
-def _local_answer(user_content: str) -> str:
-    marker = "Context:\n"
-    q_marker = "\n\nQuestion:"
-    if marker in user_content and q_marker in user_content:
-        context_block = user_content.split(marker, 1)[1].split(q_marker, 1)[0].strip()
-        question = user_content.split(q_marker, 1)[1].strip().splitlines()[0] if q_marker in user_content else ""
-        lines = [line.strip("- ").strip() for line in context_block.splitlines() if line.strip()]
-        return _evidence_only_answer(question, lines)
-    return "I don't know based on provided documents."
-
-
-def generate_answer(user_content: str) -> str:
-    system_prompt = (
-        "You are a strict retrieval assistant. "
-        "Answer ONLY from provided context. "
-        "If context does not contain the answer, reply exactly: "
-        "I don't know based on provided documents. "
-        "Do not invent facts or skills."
-    )
-    llm_provider, openai_model, gemini_model, claude_model, ollama_model, ollama_base_url = _get_llm_config()
-
-    if llm_provider == "openai":
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not api_key:
-            raise RuntimeError("OPENAI_API_KEY is required for LLM_PROVIDER=openai")
-        client = OpenAI(api_key=api_key)
-        response = client.chat.completions.create(
-            model=openai_model,
-            temperature=0.2,
-            max_tokens=1024,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
-            ],
-        )
-        return (response.choices[0].message.content or "").strip()
-
-    if llm_provider == "gemini":
+        set_request_id(request_id)
         try:
-            genai = importlib.import_module("google.generativeai")
-        except ImportError as exc:
-            raise RuntimeError(
-                "Gemini support requires google-generativeai. Install it with: pip install google-generativeai"
-            ) from exc
-        api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-        if not api_key:
-            raise RuntimeError("GEMINI_API_KEY (or GOOGLE_API_KEY) is required for LLM_PROVIDER=gemini")
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel(
-            model_name=gemini_model,
-            system_instruction=system_prompt,
-        )
-        response = model.generate_content(user_content)
-        return (response.text or "").strip()
+            response = await call_next(request)
+        finally:
+            set_request_id(None)
+        response.headers["X-Request-ID"] = request_id
+        return response
 
-    if llm_provider in ("claude", "anthropic"):
-        try:
-            import anthropic
-        except ImportError as exc:
-            raise RuntimeError(
-                "Claude support requires anthropic SDK. Install it with: pip install anthropic"
-            ) from exc
-        api_key = os.getenv("ANTHROPIC_API_KEY")
-        if not api_key:
-            raise RuntimeError("ANTHROPIC_API_KEY is required for LLM_PROVIDER=claude")
-        client = anthropic.Anthropic(api_key=api_key)
-        response = client.messages.create(
-            model=claude_model,
-            temperature=0.2,
-            max_tokens=1024,
-            system=system_prompt,
-            messages=[{"role": "user", "content": user_content}],
-        )
-        text_blocks = [b.text for b in response.content if getattr(b, "type", "") == "text"]
-        return "\n".join(text_blocks).strip()
+    if limiter is None:
+        return
 
-    if llm_provider == "ollama":
-        try:
-            response = requests.post(
-                f"{ollama_base_url}/api/chat",
-                headers=_ollama_headers(),
-                json={
-                    "model": ollama_model,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_content},
-                    ],
-                    "stream": False,
-                    "options": {"temperature": 0.2},
-                },
-                timeout=120,
+    @app.middleware("http")
+    async def body_size_middleware(request: Request, call_next):
+        """Reject oversized request bodies before buffering them (S-04)."""
+        from rag_engine.config import get_settings
+
+        max_bytes = int(
+            get_settings().max_upload_size_mb * 1024 * 1024 * 2
+        )  # 2x upload cap: JSON overhead allowance
+        content_length = request.headers.get("Content-Length")
+        if content_length and content_length.isdigit():
+            if int(content_length) > max_bytes:
+                return JSONResponse(
+                    status_code=413,
+                    content={"detail": "request body too large"},
+                )
+        return await call_next(request)
+
+    @app.middleware("http")
+    async def rate_limit_middleware(request: Request, call_next):
+        client_ip = (
+            request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+            or (request.client.host if request.client else "unknown")
+        )
+        retry_after = limiter.check(f"ip:{client_ip}")
+        if retry_after is not None:
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "rate limit exceeded"},
+                headers={"Retry-After": str(int(retry_after) + 1)},
             )
-            response.raise_for_status()
-            payload = response.json()
-            content = payload.get("message", {}).get("content", "").strip()
-            if content:
-                return content
-            logging.warning("Ollama returned empty content, using local context fallback.")
-        except requests.RequestException as exc:
-            logging.warning("Ollama request failed (%s), using local context fallback.", exc)
-        except ValueError as exc:
-            logging.warning("Ollama response parse failed (%s), using local context fallback.", exc)
-        return _local_answer(user_content)
+        return await call_next(request)
 
-    if llm_provider == "local":
-        return _local_answer(user_content)
 
-    raise ValueError("Unsupported LLM_PROVIDER. Use one of: openai, gemini, claude, ollama, local")
+def get_document_service() -> DocumentService:
+    from vector_db import get_qdrant_storage
+
+    return DocumentService(storage=get_qdrant_storage())
+
+
+# ---------------------------------------------------------------------------
+# Inngest durable workflows
+# ---------------------------------------------------------------------------
 
 inngest_client = inngest.Inngest(
     app_id="rag_app",
     logger=logging.getLogger("uvicorn"),
     is_production=False,
-    serializer=inngest.PydanticSerializer()
+    serializer=inngest.PydanticSerializer(),
 )
 
-@inngest_client.create_function(
+
+async def rag_ingest_pdf_impl(ctx: inngest.Context):
+    """Durable ingestion with application-level idempotency and status.
+
+    Steps (stable ids, each independently retryable):
+      resolve-and-validate — confined path, content hash, job start,
+                             duplicate/tombstone checks (permanent errors
+                             raise NonRetriableError)
+      load-and-chunk       — parsing (permanent on failure)
+      embed-and-upsert     — embedding + upsert (transient on failure)
+      finalize             — stale cleanup + job completion
+    """
+
+    from rag_engine.core.document_loader import Chunk
+    from rag_engine.core.workflow_state import (
+        IngestionStatusStore,
+        JobStatus,
+        classify_error,
+        deterministic_event_id,
+    )
+
+    store = IngestionStatusStore()
+
+    def _validate() -> dict:
+        pdf_path = ctx.event.data["pdf_path"]
+        source_id = ctx.event.data.get("source_id") or Path(pdf_path).name
+        event_id = getattr(ctx.event, "id", None) or ""
+        try:
+            resolved = resolve_ingest_path(pdf_path)
+            content_hash = hashlib.sha256(resolved.read_bytes()).hexdigest()
+        except UploadValidationError as exc:
+            record = store.start(event_id or pdf_path, source_id)
+            store.fail(record.job_id, str(exc), permanent=True)
+            raise inngest.NonRetriableError(f"rejected upload: {exc}") from exc
+        except FileNotFoundError as exc:
+            record = store.start(event_id or pdf_path, source_id)
+            store.fail(record.job_id, str(exc), permanent=True)
+            raise inngest.NonRetriableError(f"missing file: {exc}") from exc
+
+        if store.is_tombstoned(source_id, content_hash):
+            store.fail(event_id or pdf_path, "document deleted during ingestion", permanent=True)
+            raise inngest.NonRetriableError(
+                f"document {source_id} was deleted while ingestion was active"
+            )
+
+        job_id = event_id or deterministic_event_id(source_id, content_hash)
+        record = store.start(
+            job_id, source_id, content_hash, source_path=str(resolved)
+        )
+
+        # Duplicate means: same content AND the index still agrees with
+        # the last successful job's chunk count. A lost write (index
+        # shrank since the job succeeded) is NOT a duplicate — the
+        # re-run must heal it.
+        owner = ctx.event.data.get("owner", "local")
+        duplicate = False
+        existing = get_document_service().find_by_source(source_id, owner=owner)
+        if (
+            existing is not None
+            and existing.content_hash == content_hash
+            and record.status == JobStatus.INDEXED
+            and existing.chunks == record.ingested
+        ):
+            duplicate = True
+        return {
+            "job_id": job_id,
+            "source_id": source_id,
+            "resolved_path": str(resolved),
+            "content_hash": content_hash,
+            "duplicate": duplicate,
+        }
+
+    def _load_chunks(validation: dict) -> RAGChunkAndSrc:
+        from rag_engine.core.document_loader import load_and_chunk_pdf
+
+        if validation["duplicate"]:
+            return RAGChunkAndSrc(chunks=[], source_id=validation["source_id"])
+        try:
+            chunks = load_and_chunk_pdf(validation["resolved_path"])
+        except Exception as exc:
+            store.fail(validation["job_id"], f"parse failed: {exc}", permanent=True)
+            raise inngest.NonRetriableError(f"parse failed: {exc}") from exc
+        return RAGChunkAndSrc(chunks=chunks, source_id=validation["source_id"])
+
+    def _upsert(validation: dict, chunks_and_src: RAGChunkAndSrc) -> RAGUpsertResult:
+        if validation["source_id"] and store.is_tombstoned(
+            validation["source_id"], validation.get("content_hash")
+        ):
+            store.fail(
+                validation["job_id"],
+                "document deleted during ingestion",
+                permanent=True,
+            )
+            raise inngest.NonRetriableError(
+                f"document {validation['source_id']} deleted before write"
+            )
+        service = get_document_service()
+        chunks = [
+            Chunk(text=text, page=None, index=i)
+            for i, text in enumerate(chunks_and_src.chunks)
+        ]
+        try:
+            outcome = service.ingest_chunks(
+                chunks,
+                chunks_and_src.source_id or "",
+                content_hash=validation.get("content_hash"),
+                owner=ctx.event.data.get("owner", "local"),
+            )
+        except Exception as exc:
+            # Transient by default: the job stays in processing so the
+            # platform retry re-runs idempotent effects and heals.
+            # Permanent errors fail the job and stop platform retries.
+            classification = classify_error(exc)
+            if classification == "permanent":
+                store.fail(
+                    validation["job_id"], f"upsert failed: {exc}", permanent=True
+                )
+                raise inngest.NonRetriableError(str(exc)) from exc
+            store.note_error(validation["job_id"], f"upsert failed (transient): {exc}")
+            raise
+        return RAGUpsertResult(
+            ingested=outcome.ingested,
+            source_id=outcome.source_id,
+            duplicate=False,
+        )
+
+    def _finalize(validation: dict, ingested: RAGUpsertResult) -> dict:
+        store.succeed(validation["job_id"], ingested.ingested)
+        return {
+            "ingested": ingested.ingested,
+            "source_id": ingested.source_id,
+            "duplicate": validation["duplicate"],
+            "content_hash": validation["content_hash"],
+        }
+
+    validation = await ctx.step.run("resolve-and-validate", _validate)
+    if validation["duplicate"]:
+        return {
+            "ingested": 0,
+            "source_id": validation["source_id"],
+            "duplicate": True,
+            "content_hash": validation["content_hash"],
+        }
+    chunks_and_src = await ctx.step.run(
+        "load-and-chunk", lambda: _load_chunks(validation), output_type=RAGChunkAndSrc
+    )
+    ingested = await ctx.step.run(
+        "embed-and-upsert",
+        lambda: _upsert(validation, chunks_and_src),
+        output_type=RAGUpsertResult,
+    )
+    result = await ctx.step.run(
+        "finalize", lambda: _finalize(validation, ingested)
+    )
+    return result
+
+
+rag_ingest_pdf = inngest_client.create_function(
     fn_id="RAG: Ingest PDF",
     trigger=inngest.TriggerEvent(event="rag/ingest_pdf"),
     throttle=inngest.Throttle(
-        limit=2, period=datetime.timedelta(minutes=1)
+        limit=2, period=__import__("datetime").timedelta(minutes=1)
     ),
     rate_limit=inngest.RateLimit(
         limit=1,
-        period=datetime.timedelta(hours=4),
+        period=__import__("datetime").timedelta(hours=4),
         key="event.data.source_id",
-  ),
-)
-async def rag_ingest_pdf(ctx: inngest.Context):
-    def _load(ctx: inngest.Context) -> RAGChunkAndSrc:
-        pdf_path = ctx.event.data["pdf_path"]
-        source_id = ctx.event.data.get("source_id", pdf_path)
-        chunks = load_and_chunk_pdf(pdf_path)
-        return RAGChunkAndSrc(chunks=chunks, source_id=source_id)
-
-    def _upsert(chunks_and_src: RAGChunkAndSrc) -> RAGUpsertResult:
-        chunks = chunks_and_src.chunks
-        source_id = chunks_and_src.source_id
-        vecs = embed_texts(chunks)
-        ids = [str(uuid.uuid5(uuid.NAMESPACE_URL, f"{source_id}:{i}")) for i in range(len(chunks))]
-        payloads = [{"source": source_id, "text": chunks[i]} for i in range(len(chunks))]
-        get_qdrant_storage().upsert(ids, vecs, payloads)
-        return RAGUpsertResult(ingested=len(chunks))
-
-    chunks_and_src = await ctx.step.run("load-and-chunk", lambda: _load(ctx), output_type=RAGChunkAndSrc)
-    ingested = await ctx.step.run("embed-and-upsert", lambda: _upsert(chunks_and_src), output_type=RAGUpsertResult)
-    return ingested.model_dump()
+    ),
+)(rag_ingest_pdf_impl)
 
 
-@inngest_client.create_function(
-    fn_id="RAG: Query PDF",
-    trigger=inngest.TriggerEvent(event="rag/query_pdf_ai")
-)
-async def rag_query_pdf_ai(ctx: inngest.Context):
+async def rag_query_pdf_ai_impl(ctx: inngest.Context):
     def _search(question: str, top_k: int = 5, source_hint: str | None = None) -> RAGSearchResult:
-        found = _search_contexts(question, top_k, source_hint)
-        return RAGSearchResult(contexts=found["contexts"], sources=found["sources"])
+        found = search_contexts(question, top_k, source_hint)
+        return RAGSearchResult(
+            contexts=found["contexts"], sources=found["sources"]
+        )
 
     question = ctx.event.data["question"]
     top_k = int(ctx.event.data.get("top_k", 5))
@@ -325,15 +351,27 @@ async def rag_query_pdf_ai(ctx: inngest.Context):
         "Answer concisely using the context above."
     )
 
-    def _safe_answer() -> str:
-        try:
-            return generate_answer(user_content)
-        except Exception as exc:
-            logging.exception("LLM generation failed, using local context fallback: %s", exc)
-            return _local_answer(user_content)
+    def _safe_answer():
+        result = generate_answer_with_mode(user_content)
+        return result.answer
 
     answer = await ctx.step.run("llm-answer", _safe_answer)
-    return {"answer": answer, "sources": found.sources, "num_contexts": len(found.contexts)}
+    return {
+        "answer": answer,
+        "sources": found.sources,
+        "num_contexts": len(found.contexts),
+    }
+
+
+rag_query_pdf_ai = inngest_client.create_function(
+    fn_id="RAG: Query PDF",
+    trigger=inngest.TriggerEvent(event="rag/query_pdf_ai"),
+)(rag_query_pdf_ai_impl)
+
+
+# ---------------------------------------------------------------------------
+# Local API endpoints
+# ---------------------------------------------------------------------------
 
 
 class LocalIngestRequest(BaseModel):
@@ -347,75 +385,312 @@ class LocalQueryRequest(BaseModel):
     source_hint: str | None = None
 
 
-def _search_contexts(question: str, top_k: int, source_hint: str | None = None) -> dict:
-    query_vec = embed_texts([question])[0]
-    search_limit = min(max(int(top_k), 12 if _is_skill_question(question) else int(top_k)), 20)
-    raw = get_qdrant_storage().search(query_vec, search_limit)
-    records = raw.get("records", []) if isinstance(raw, dict) else []
-
-    if source_hint and records:
-        source_norm = source_hint.strip().lower()
-        source_scoped = [r for r in records if str(r.get("source", "")).strip().lower() == source_norm]
-        if source_scoped:
-            records = source_scoped
-
-    if records:
-        contexts, sources = _rank_records(question, records, int(top_k))
-        if contexts:
-            return {"contexts": contexts, "sources": sources}
-
-    return {
-        "contexts": raw.get("contexts", [])[: int(top_k)] if isinstance(raw, dict) else [],
-        "sources": raw.get("sources", []) if isinstance(raw, dict) else [],
-    }
+class LocalDeleteRequest(BaseModel):
+    source_id: str
 
 
-def _context_prompt(question: str, contexts: list[str]) -> str:
-    context_block = "\n\n".join(f"- {c}" for c in contexts)
-    return (
-        "Use only the following context to answer the question.\n"
-        "If answer is not present in context, reply exactly: I don't know based on provided documents.\n\n"
-        f"Context:\n{context_block}\n\n"
-        f"Question: {question}\n"
-        "Answer concisely using the context above."
-    )
-
-
-app = FastAPI()
+app = FastAPI(title="Production-grade RAG", version="0.2.0")
+_install_security_middleware(app)
 
 
 @app.post("/api/local-ingest")
-async def local_ingest(payload: LocalIngestRequest):
-    source_id = payload.source_id or payload.pdf_path
-    chunks = load_and_chunk_pdf(payload.pdf_path)
-    vecs = embed_texts(chunks)
-    ids = [str(uuid.uuid5(uuid.NAMESPACE_URL, f"{source_id}:{i}")) for i in range(len(chunks))]
-    upsert_payloads = [{"source": source_id, "text": chunks[i]} for i in range(len(chunks))]
-    get_qdrant_storage().upsert(ids, vecs, upsert_payloads)
-    return {"ingested": len(chunks), "source_id": source_id}
+async def local_ingest(payload: LocalIngestRequest, request: Request):
+    """Duplicate-safe, confined ingestion of a document."""
+    try:
+        resolved = resolve_ingest_path(payload.pdf_path)
+    except UploadValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    source_id = payload.source_id or resolved.name
+    owner = get_request_owner(request)
+    service = get_document_service()
+    try:
+        outcome = service.ingest_document(str(resolved), source_id, owner=owner)
+    except UploadValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Ingestion failed for %s", resolved)
+        raise HTTPException(status_code=500, detail=f"Ingestion failed: {exc}") from exc
+    return {
+        "ingested": outcome.ingested,
+        "source_id": outcome.source_id,
+        "duplicate": outcome.duplicate,
+        "replaced": outcome.replaced,
+        "stale_deleted": outcome.stale_deleted,
+        "content_hash": outcome.content_hash,
+    }
+
+
+@app.get("/api/documents")
+async def list_documents(request: Request):
+    """Index-derived listing of ingested documents (owner-scoped)."""
+    service = get_document_service()
+    owner = get_request_owner(request)
+    return {
+        "owner": owner,
+        "documents": [
+            {
+                "source_id": d.source_id,
+                "chunks": d.chunks,
+                "content_hash": d.content_hash,
+            }
+            for d in service.list_documents(owner=owner)
+        ]
+    }
+
+
+@app.get("/api/documents/{source_id}")
+async def get_document(source_id: str, request: Request):
+    service = get_document_service()
+    found = service.find_by_source(
+        source_id, owner=get_request_owner(request)
+    )
+    if found is None:
+        raise HTTPException(status_code=404, detail=f"Document not found: {source_id}")
+    return {
+        "source_id": found.source_id,
+        "chunks": found.chunks,
+        "content_hash": found.content_hash,
+    }
+
+
+@app.delete("/api/documents/{source_id}")
+async def delete_document(source_id: str, request: Request):
+    """Deletion is idempotent; deleted documents stop being retrievable.
+
+    Also tombstones the source in the ingestion job registry so an
+    in-flight durable ingestion aborts instead of resurrecting the
+    document after deletion.
+    """
+    from rag_engine.core.workflow_state import IngestionStatusStore
+
+    service = get_document_service()
+    owner = get_request_owner(request)
+    existing = service.find_by_source(source_id, owner=owner)
+    deleted = service.delete_document(source_id, owner=owner)
+    IngestionStatusStore().tombstone(
+        source_id, existing.content_hash if existing else None
+    )
+    return {"deleted": deleted, "source_id": source_id}
+
+
+@app.get("/api/ingestions")
+async def list_ingestions(stale_only: bool = False):
+    """Durable ingestion job status (survives restarts)."""
+    from rag_engine.core.workflow_state import IngestionStatusStore
+
+    store = IngestionStatusStore()
+    records = (
+        store.stale_processing() if stale_only else store.list_jobs()
+    )
+    return {
+        "ingestions": [
+            {
+                "job_id": r.job_id,
+                "source_id": r.source_id,
+                "status": r.status,
+                "attempts": r.attempts,
+                "ingested": r.ingested,
+                "error": r.error,
+                "permanent": r.permanent,
+                "updated_at": r.updated_at,
+            }
+            for r in records
+        ]
+    }
+
+
+@app.post("/api/ingestions/{job_id}/rerun")
+async def rerun_ingestion(job_id: str):
+    """Recover a stale or failed job: re-run ingestion idempotently.
+
+    Ingestion is at-least-once with idempotent effects, so a rerun
+    heals partial indexes instead of duplicating data.
+    """
+    from rag_engine.core.workflow_state import IngestionStatusStore
+    from rag_engine.security.uploads import UploadValidationError
+
+    store = IngestionStatusStore()
+    record = store.get(job_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Unknown job: {job_id}")
+    if not record.source_path:
+        raise HTTPException(
+            status_code=409,
+            detail="Job has no recorded source path; re-upload the document.",
+        )
+    try:
+        resolved = resolve_ingest_path(record.source_path)
+    except UploadValidationError as exc:
+        raise HTTPException(
+            status_code=410,
+            detail=f"Original file is no longer ingestible: {exc}",
+        ) from exc
+    outcome = get_document_service().ingest_document(str(resolved))
+    store.succeed(job_id, outcome.ingested)
+    return {
+        "job_id": job_id,
+        "ingested": outcome.ingested,
+        "duplicate": outcome.duplicate,
+        "replaced": outcome.replaced,
+    }
+
+
+@app.get("/api/ingestions/{job_id}")
+async def get_ingestion(job_id: str):
+    from rag_engine.core.workflow_state import IngestionStatusStore
+
+    record = IngestionStatusStore().get(job_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"Unknown job: {job_id}")
+    return {
+        "job_id": record.job_id,
+        "source_id": record.source_id,
+        "status": record.status,
+        "attempts": record.attempts,
+        "ingested": record.ingested,
+        "error": record.error,
+        "permanent": record.permanent,
+        "updated_at": record.updated_at,
+    }
+
 
 
 @app.post("/api/local-query-context")
-async def local_query_context(payload: LocalQueryRequest):
-    found = _search_contexts(payload.question, int(payload.top_k), payload.source_hint)
+async def local_query_context(payload: LocalQueryRequest, request: Request):
+    found = search_contexts(
+        payload.question,
+        int(payload.top_k),
+        payload.source_hint,
+        owner=get_request_owner(request),
+    )
     contexts = found.get("contexts", [])
-    answer = _evidence_only_answer(payload.question, contexts)
+    from rag_engine.core.generation import evidence_only_answer
+
+    answer = evidence_only_answer(payload.question, contexts)
     return {
         "answer": answer,
         "sources": found.get("sources", []),
         "num_contexts": len(contexts),
+        "mode": MODE_EXTRACTIVE,
     }
 
 
 @app.post("/api/local-query-ai")
-async def local_query_ai(payload: LocalQueryRequest):
-    found = _search_contexts(payload.question, int(payload.top_k), payload.source_hint)
+async def local_query_ai(payload: LocalQueryRequest, request: Request):
+    from rag_engine.core.citations import (
+        append_extractive_citations,
+        build_citations,
+        citation_prompt,
+    )
+    from rag_engine.core.generation import MODE_EXTRACTIVE
+    from rag_engine.core.retrieval import apply_context_budget
+
+    settings = get_settings()
+    owner = get_request_owner(request)
+    with metrics.timed("retrieval"):
+        if settings.retrieval_strategy == "hybrid":
+            from rag_engine.core.retrieval import hybrid_search_contexts
+
+            found = hybrid_search_contexts(
+                payload.question, int(payload.top_k), payload.source_hint,
+                owner=owner,
+            )
+        else:
+            found = search_contexts(
+                payload.question, int(payload.top_k), payload.source_hint,
+                owner=owner,
+            )
     contexts = found.get("contexts", [])
-    answer = generate_answer(_context_prompt(payload.question, contexts))
+    records = found.get("records", [])
+    contexts, records, context_chars = apply_context_budget(contexts, records)
+
+    with metrics.timed("generation"):
+        answer_result = generate_answer_with_mode(
+            citation_prompt(payload.question, contexts)
+        )
+    metrics.increment("queries_total")
+    if answer_result.mode == MODE_EXTRACTIVE:
+        answer, citations = append_extractive_citations(
+            answer_result.answer, contexts, records
+        )
+        citations_payload = [c.model_dump() for c in citations]
+    else:
+        answer = answer_result.answer
+        citations_payload = [
+            c.model_dump() for c in build_citations(answer, contexts, records)
+        ]
+
     return {
         "answer": answer,
         "sources": found.get("sources", []),
         "num_contexts": len(contexts),
+        "mode": answer_result.mode,
+        "degraded_reason": answer_result.degraded_reason,
+        "retrieval_method": found.get("method", "dense"),
+        "context_chars": context_chars,
+        "citations": citations_payload,
+        "latency_ms": {
+            "retrieval": metrics.histogram("retrieval").count
+            and round(metrics.histogram("retrieval").total_ms, 1),
+            "generation": round(metrics.histogram("generation").total_ms, 1),
+        },
     }
+
+
+
+@app.get("/api/health")
+async def health():
+    """Honest health: storage mode, counts, uptime, metrics snapshot."""
+    import time as _time
+
+    from rag_engine.config import get_settings
+
+    settings = get_settings()
+    storage_info = {"connected": False, "mode": "unavailable", "documents": 0}
+    try:
+        from vector_db import get_qdrant_storage
+
+        storage = get_qdrant_storage()
+        storage_info = {
+            "connected": True,
+            "mode": storage.mode,
+            "documents": storage.count(),
+        }
+    except Exception as exc:  # noqa: BLE001 - health must never raise
+        storage_info["error"] = str(exc)[:200]
+    return {
+        "status": "healthy" if storage_info.get("connected") else "degraded",
+        "storage": storage_info,
+        "collection": settings.qdrant_collection,
+        "embed_provider": settings.embed_provider,
+        "embed_dim": settings.effective_embed_dim,
+        "llm_provider": settings.llm_provider,
+        "uptime_seconds": round(_time.time() - _PROCESS_START, 1),
+        "version": "0.2.0",
+    }
+
+
+@app.get("/api/metrics")
+async def metrics_snapshot():
+    """Process-lifetime latency/call metrics (in-process only)."""
+    return metrics.snapshot()
+
+
+@app.get("/api/readiness")
+async def readiness():
+    """Readiness: can the app serve queries right now."""
+    try:
+        from vector_db import get_qdrant_storage
+
+        storage = get_qdrant_storage()
+        storage.count()
+        return {"ready": True, "storage_mode": storage.mode}
+    except Exception as exc:  # noqa: BLE001
+        return {"ready": False, "reason": str(exc)[:200]}
+
+
 
 inngest.fast_api.serve(app, inngest_client, [rag_ingest_pdf, rag_query_pdf_ai])

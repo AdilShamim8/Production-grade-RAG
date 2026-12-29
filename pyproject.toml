@@ -1,20 +1,55 @@
 [project]
 name = "ragproductionapp"
-version = "0.1.0"
-description = "Add your description here"
+version = "0.2.0"
+description = "Production-grade RAG application: Streamlit UI, FastAPI + Inngest workflows, Qdrant storage"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "anthropic>=0.66.0",
     "fastapi>=0.116.1",
-    "google-generativeai>=0.8.5",
     "inngest>=0.5.6",
     "llama-index-core>=0.14.0",
     "llama-index-readers-file>=0.5.4",
     "openai>=1.107.0",
+    "pydantic>=2.11.7",
+    "pydantic-settings>=2.9.0",
     "python-dotenv>=1.1.1",
     "qdrant-client>=1.15.1",
     "requests>=2.32.5",
     "streamlit>=1.49.1",
     "uvicorn>=0.35.0",
 ]
+
+[project.optional-dependencies]
+llm-providers = [
+    "anthropic>=0.66.0",
+    "google-generativeai>=0.8.5",
+]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=8.4.1",
+    "pytest-cov>=6.0.0",
+    "reportlab>=4.0.0",
+    "ruff>=0.12.10",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+exclude = [
+    "rag-engine",        # has its own ruff config and CI job
+    "qdrant_storage",   # runtime data
+    "uploads",           # runtime data
+    "evals/reports",     # generated artifacts
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# The UI preserves original help/UX strings verbatim for visual identity;
+# line-length churn there is not worth breaking preserved copy.
+"streamlit_app.py" = ["E501"]
+
